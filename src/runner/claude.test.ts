@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { claudeBin, claudeEnv, claudeModel, cleanNote, NOTE_MAX, classifyFailure, parseSearchReply, failureFromOutput, parseActReply } from "./claude.js";
+import { claudeBin, claudeEnv, claudeModel, cleanNote, NOTE_MAX, classifyFailure, parseSearchReply, failureFromOutput, parseActReply, claudeArgs, ACT_TOOLS, RESOLVE_TOOLS, MCP_CONFIG_PATH } from "./claude.js";
 
 describe("parseActReply", () => {
   it.each([
@@ -69,5 +69,20 @@ describe("cleanNote", () => {
     const note = cleanNote("word ".repeat(80));
     expect(note.length).toBeLessThanOrEqual(NOTE_MAX);
     expect(note.endsWith("word")).toBe(true);
+  });
+});
+
+describe("claudeArgs", () => {
+  it("gives browser steps the repo MCP config and strict mode", () => {
+    const args = claudeArgs("go", ACT_TOOLS);
+    const i = args.indexOf("--mcp-config");
+    expect(args[i + 1]).toBe(MCP_CONFIG_PATH);
+    expect(args).toContain("--strict-mcp-config");
+    expect(args).toContain("--allowedTools");
+  });
+
+  it("leaves non-browser steps without MCP flags", () => {
+    expect(claudeArgs("go", RESOLVE_TOOLS)).not.toContain("--mcp-config");
+    expect(claudeArgs("go", "")).not.toContain("--strict-mcp-config");
   });
 });

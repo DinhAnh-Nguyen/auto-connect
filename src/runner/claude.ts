@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { ActOutcome, Runner, RunnerFailure, RunnerResult, SearchOutcome } from "./types.js";
 
 export const CLAUDE_TIMEOUT_MS = 4 * 60_000;
@@ -22,6 +23,18 @@ export function claudeModel(env: NodeJS.ProcessEnv = process.env): string {
 /** Tools each step may use; `claude -p` denies any tool not listed. */
 export const RESOLVE_TOOLS = "WebSearch,WebFetch";
 export const ACT_TOOLS = "mcp__playwright__*";
+
+/** The repo's own MCP config (Playwright, persistent profile, headless). Browser steps use only this, never the user's global Claude config. */
+export const MCP_CONFIG_PATH = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "mcp.json");
+
+/** Arguments for one `claude -p` step. Browser steps get the repo MCP config in strict mode. */
+export function claudeArgs(prompt: string, tools: string, model: string = claudeModel()): string[] {
+  return [
+    "-p", prompt, "--output-format", "json", "--model", model,
+    ...(tools ? ["--allowedTools", tools] : []),
+    ...(tools === ACT_TOOLS ? ["--mcp-config", MCP_CONFIG_PATH, "--strict-mcp-config"] : []),
+  ];
+}
 
 /**
  * The claude binary. CLAUDE_BIN wins. On Windows, execFile cannot run the npm `claude.cmd` shim,
@@ -135,7 +148,7 @@ function runClaude(prompt: string, tools: string, timeoutMs: number): Promise<Ru
   return new Promise((resolve) => {
     execFile(
       claudeBin(),
-      ["-p", prompt, "--output-format", "json", "--model", claudeModel(), ...(tools ? ["--allowedTools", tools] : [])],
+      claudeArgs(prompt, tools),
       { env: claudeEnv(), timeout: timeoutMs, maxBuffer: 10 * 1024 * 1024, windowsHide: true },
       (err, stdout, stderr) => {
         if (err && "killed" in err && err.killed) { resolve({ ok: false, failure: "timeout" }); return; }
