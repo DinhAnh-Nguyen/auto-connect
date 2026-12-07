@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { ActOutcome, Reporter, Runner, RunnerResult } from "../runner/types.js";
+import type { ActOutcome, Reporter, Runner, RunnerResult, SearchOutcome } from "../runner/types.js";
 import { openStore, type Job } from "../store/store.js";
 import { createWorker } from "./worker.js";
 
@@ -14,16 +14,21 @@ const cand = (url: string, strong: boolean) => ({
 const strong = JSON.stringify({ candidates: [cand(URL_A, true)] });
 const weak = JSON.stringify({ candidates: [cand(URL_A, false)] });
 
-function setup(opts: { resolve?: RunnerResult<string>[]; act?: RunnerResult<ActOutcome>[]; cap?: number } = {}) {
+function setup(opts: { resolve?: RunnerResult<string>[]; act?: RunnerResult<ActOutcome>[]; cap?: number; search?: RunnerResult<SearchOutcome>[]; searchCap?: number } = {}) {
   let now = new Date("2026-03-10T15:00:00Z");
   const store = openStore({ path: ":memory:", now: () => now });
   const resolves = [...(opts.resolve ?? [{ ok: true as const, value: strong }])];
   const acts = [...(opts.act ?? [{ ok: true as const, value: "connected" as const }])];
-  const log = { resolve: 0, act: 0, delays: 0, notified: [] as Job[] };
+  const searches = [...(opts.search ?? [])];
+  const log = { resolve: 0, act: 0, search: 0, delays: 0, notified: [] as Job[] };
   const runner: Runner = {
     resolve: () => {
       log.resolve++;
       return Promise.resolve(resolves.shift() ?? { ok: true, value: strong });
+    },
+    searchLinkedIn: () => {
+      log.search++;
+      return Promise.resolve(searches.shift() ?? { ok: true, value: { kind: "results", json: JSON.stringify({ candidates: [] }) } });
     },
     act: () => {
       log.act++;
@@ -46,6 +51,7 @@ function setup(opts: { resolve?: RunnerResult<string>[]; act?: RunnerResult<ActO
     },
     threshold: 0.85,
     dailyCap: opts.cap ?? 5,
+    searchCap: opts.searchCap ?? 0,
     now: () => now,
   });
   return { store, worker, log, advance: (ms: number) => (now = new Date(now.getTime() + ms)) };
@@ -84,7 +90,7 @@ describe("worker outcomes", () => {
     expect(log.act).toBe(0);
   });
 
-  it("errors on malformed or empty resolve output", async () => {
+  it("errors on malformed output; no candidates becomes needs_confirmation", async () => {
     const { store, worker } = setup({
       resolve: [
         { ok: true, value: "not json" },
@@ -95,7 +101,7 @@ describe("worker outcomes", () => {
     const b = store.enqueue({ query: "B" });
     await worker.runUntilIdle();
     expect(store.getJob(a.id)?.status).toBe("error");
-    expect(store.getJob(b.id)?.status).toBe("error");
+    expect(store.getJob(b.id)?.status).toBe("needs_confirmation");
   });
 
   it("skips Act for someone already in the met log and does not count against the cap", async () => {
@@ -191,5 +197,47 @@ describe("retry backoff", () => {
     expect(store.getJob(j.id)?.status).toBe("error");
     expect(log.resolve).toBe(4);
     expect(log.notified.map((n) => n.status)).toEqual(["error"]);
+  });
+});
+
+describe("LinkedIn search fallback (ADR-0012)", () => {
+  it("not confident on web: one LinkedIn search finds a confident match and connects", async () => {
+    const { store, worker, log } = setup({ resolve: [{ ok: true, value: weak }], search: [{ ok: true, value: { kind: "results", json: strong } }], searchCap: 15 });
+    const job = store.enqueue({ query: "Jane, SAIT student" });
+    await worker.runUntilIdle();
+    expect(log.search).toBe(1);
+    expect(store.getJob(job.id)?.status).toBe("connected");
+    expect(store.searchesToday()).toBe(1);
+  });
+
+  it("skips the search when the web match is already confident", async () => {
+    const { worker, store, log } = setup({ searchCap: 15 });
+    store.enqueue({ query: "Jane" });
+    await worker.runUntilIdle();
+    expect(log.search).toBe(0);
+  });
+
+  it("respects the daily search cap", async () => {
+    const { store, worker, log } = setup({ resolve: [{ ok: true, value: weak }], searchCap: 0 });
+    const job = store.enqueue({ query: "Jane" });
+    await worker.runUntilIdle();
+    expect(log.search).toBe(0);
+    expect(store.getJob(job.id)?.status).toBe("needs_confirmation");
+  });
+
+  it("checkpoint during search pauses the queue and never acts", async () => {
+    const { store, worker, log } = setup({ resolve: [{ ok: true, value: weak }], search: [{ ok: true, value: { kind: "checkpoint" } }], searchCap: 15 });
+    const job = store.enqueue({ query: "Jane" });
+    await worker.runUntilIdle();
+    expect(store.getJob(job.id)?.status).toBe("checkpoint");
+    expect(store.isPaused()).toBe(true);
+    expect(log.act).toBe(0);
+  });
+
+  it("a failed search falls back to the web-search answer", async () => {
+    const { store, worker } = setup({ resolve: [{ ok: true, value: weak }], search: [{ ok: false, failure: "timeout" }], searchCap: 15 });
+    const job = store.enqueue({ query: "Jane" });
+    await worker.runUntilIdle();
+    expect(store.getJob(job.id)?.status).toBe("needs_confirmation");
   });
 });

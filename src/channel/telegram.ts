@@ -104,7 +104,9 @@ export function createTelegramAdapter(opts: TelegramOptions): TelegramAdapter {
     while (!signal.aborted) {
       try {
         await pollOnce(handlers);
-      } catch {
+      } catch (e: unknown) {
+        // Logged so a bad token or network failure is visible; the loop keeps retrying.
+        console.error("telegram poll failed:", e instanceof Error ? e.message : e);
         await new Promise((r) => setTimeout(r, 5000));
       }
     }

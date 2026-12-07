@@ -14,6 +14,8 @@ export interface WorkerDeps {
   delay: () => Promise<void>;
   threshold: number;
   dailyCap: number;
+  /** Max LinkedIn people searches per day when web search is not confident (ADR-0012). 0 or unset turns it off. */
+  searchCap?: number;
   now?: () => Date;
 }
 
@@ -39,6 +41,7 @@ const ACT_STATUS: Record<ActOutcome, JobStatus> = {
 
 export function createWorker(deps: WorkerDeps): Worker {
   const { store, runner, reporter, delay, threshold, dailyCap } = deps;
+  const searchCap = deps.searchCap ?? 0;
   const now = deps.now ?? (() => new Date());
 
   const finish = async (id: number, status: JobStatus, patch?: Parameters<Store["setStatus"]>[2]): Promise<void> => {
@@ -79,13 +82,39 @@ export function createWorker(deps: WorkerDeps): Worker {
     const resolved = await runner.resolve({ query, note });
     if (!resolved.ok) return fail(id, resolved.failure);
 
-    let decision;
+    let candidates;
     try {
-      decision = decide(parseResolveOutput(resolved.value).candidates, threshold);
+      candidates = parseResolveOutput(resolved.value).candidates;
     } catch {
       return finish(id, "error");
     }
-    if (decision.status === "error") return finish(id, "error");
+    let decision = decide(candidates, threshold);
+
+    // Web search was not confident: one read-only LinkedIn people search, within the search cap (ADR-0012).
+    if (decision.status !== "connect" && store.searchesToday() < searchCap) {
+      store.recordSearch(id);
+      await delay();
+      const searched = await runner.searchLinkedIn({ query, note });
+      // Auth and rate limits stop the job like Resolve does; a timeout or unknown error keeps the web answer.
+      if (!searched.ok && (searched.failure === "auth_expired" || searched.failure === "rate_limit")) {
+        return fail(id, searched.failure);
+      }
+      if (searched.ok && searched.value.kind === "checkpoint") {
+        store.pause("linkedin checkpoint");
+        return finish(id, "checkpoint");
+      }
+      if (searched.ok && searched.value.kind === "results") {
+        try {
+          const found = parseResolveOutput(searched.value.json).candidates;
+          const seen = new Set(found.map((c) => c.linkedinUrl));
+          decision = decide([...found, ...candidates.filter((c) => !seen.has(c.linkedinUrl))], threshold);
+        } catch {
+          // Unreadable search output: keep the web-search decision.
+        }
+      }
+    }
+    // No match is an answer, not a failure: report it as needs_confirmation with no candidates.
+    if (decision.status === "error") return finish(id, "needs_confirmation", { candidates: [] });
     if (decision.status === "needs_confirmation") {
       const best = decision.candidates[0];
       return finish(id, "needs_confirmation", {

@@ -10,3 +10,5 @@ data/
 !.env.example
 coverage/
 .playwright-mcp/
+# Playwright page snapshots claude -p may write to the repo root (real profiles)
+/snap*.yml

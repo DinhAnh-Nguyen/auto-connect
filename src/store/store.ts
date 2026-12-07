@@ -80,6 +80,10 @@ export interface Store {
   /** Stamps the time the result push was sent. */
   markPushed(id: number): void;
   capUsedToday(): number;
+  /** LinkedIn people searches run today (ADR-0012 search cap). */
+  searchesToday(): number;
+  /** Counts one LinkedIn search for this job against today's search cap. */
+  recordSearch(id: number): void;
   findMet(linkedinUrl: string): MetEntry | undefined;
   recordMet(entry: Omit<MetEntry, "updatedAt">): void;
   isPaused(): boolean;
@@ -169,6 +173,7 @@ export function openStore(opts: OpenStoreOptions): Store {
   if (!cols.some((c) => c.name === "run_after")) db.exec("ALTER TABLE jobs ADD COLUMN run_after TEXT");
   if (!cols.some((c) => c.name === "attempts")) db.exec("ALTER TABLE jobs ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0");
   if (!cols.some((c) => c.name === "lang")) db.exec("ALTER TABLE jobs ADD COLUMN lang TEXT NOT NULL DEFAULT 'en'");
+  if (!cols.some((c) => c.name === "searched_day")) db.exec("ALTER TABLE jobs ADD COLUMN searched_day TEXT");
 
   const getJob = (id: number): Job | undefined => {
     const row = db.prepare("SELECT * FROM jobs WHERE id = ?").get(id) as JobRow | undefined;
@@ -244,6 +249,13 @@ export function openStore(opts: OpenStoreOptions): Store {
     capUsedToday() {
       const row = db.prepare("SELECT COUNT(*) AS n FROM jobs WHERE acted_day = ?").get(today()) as { n: number };
       return row.n;
+    },
+    searchesToday() {
+      const row = db.prepare("SELECT COUNT(*) AS n FROM jobs WHERE searched_day = ?").get(today()) as { n: number };
+      return row.n;
+    },
+    recordSearch(id) {
+      db.prepare("UPDATE jobs SET searched_day = ? WHERE id = ?").run(today(), id);
     },
     findMet(linkedinUrl) {
       const r = db.prepare("SELECT * FROM met_log WHERE linkedin_url = ?").get(linkedinUrl) as MetRow | undefined;

@@ -40,6 +40,7 @@ function main(): void {
     delay: humanDelay,
     threshold: cfg.threshold,
     dailyCap: cfg.dailyCap,
+    searchCap: cfg.searchCap,
   });
 
   const server = createServer(createApiHandler({ store, authToken: cfg.authToken }));

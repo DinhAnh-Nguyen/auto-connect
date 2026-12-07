@@ -24,11 +24,27 @@ function setup() {
 const msg = (text: string, chatId = "42", messageId = "1") => ({ chatId, text, messageId });
 
 describe("channel", () => {
-  it("enqueues 'connect with ...' and replies queued", async () => {
+  it("enqueues a free-text request as the query and replies queued", async () => {
     const { store, sent, channel } = setup();
-    await channel.handleMessage(msg("connect with Jane Doe, PM at Shopify, met at Toronto JS"));
-    expect(store.getJob(1)?.query).toBe("Jane Doe, PM at Shopify, met at Toronto JS");
+    const text = "Hi, could you connect me on LinkedIn with Jane Doe? She is a SAIT student, we met at a hackathon.";
+    await channel.handleMessage(msg(text));
+    expect(store.getJob(1)?.query).toBe(text);
+    expect(store.getJob(1)?.lang).toBe("en");
     expect(sent.map((r) => r.text)).toEqual(["Queued (#1)."]);
+  });
+
+  it("a pasted profile link skips search: job queued with that url", async () => {
+    const { store, sent, channel } = setup();
+    await channel.handleMessage(msg("https://www.linkedin.com/in/jane-doe"));
+    expect(store.getJob(1)?.status).toBe("queued");
+    expect(store.getJob(1)?.linkedinUrl).toBe("https://www.linkedin.com/in/jane-doe/");
+    expect(sent).toHaveLength(1);
+  });
+
+  it("detects French free text", async () => {
+    const { store, channel } = setup();
+    await channel.handleMessage(msg("Bonjour, peux-tu me connecter avec Marie Curie? On s'est rencontrés à SAIT."));
+    expect(store.getJob(1)?.lang).toBe("fr");
   });
 
   it("ignores other chats completely", async () => {
@@ -57,7 +73,7 @@ describe("channel", () => {
     expect(sent[1]?.text).toBe("Connecté : https://www.linkedin.com/in/marie");
   });
 
-  it("explains usage for unrecognised text", async () => {
+  it("explains usage for a bare greeting", async () => {
     const { store, sent, channel } = setup();
     await channel.handleMessage(msg("hello"));
     expect(store.getJob(1)).toBeUndefined();

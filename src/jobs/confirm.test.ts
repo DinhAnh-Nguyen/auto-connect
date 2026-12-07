@@ -23,6 +23,7 @@ function setup(opts: { cap?: number; act?: ActOutcome } = {}) {
       log.resolve++;
       return Promise.resolve({ ok: true, value: weak });
     },
+    searchLinkedIn: () => Promise.resolve({ ok: true, value: { kind: "results", json: JSON.stringify({ candidates: [] }) } }),
     act: () => {
       log.act++;
       return Promise.resolve({ ok: true, value: opts.act ?? "connected" });
