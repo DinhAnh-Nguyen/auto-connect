@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classifyFailure, parseActReply } from "./claude.js";
+import { classifyFailure, failureFromOutput, parseActReply } from "./claude.js";
 
 describe("parseActReply", () => {
   it.each([
@@ -19,5 +19,12 @@ describe("classifyFailure", () => {
     expect(classifyFailure("Claude usage limit reached")).toBe("rate_limit");
     expect(classifyFailure("Not logged in. Please run /login")).toBe("auth_expired");
     expect(classifyFailure("boom")).toBeUndefined();
+  });
+});
+
+describe("failureFromOutput", () => {
+  it("maps unclassified output to a non-retried error", () => {
+    expect(failureFromOutput("boom")).toBe("error");
+    expect(failureFromOutput("Claude usage limit reached")).toBe("rate_limit");
   });
 });

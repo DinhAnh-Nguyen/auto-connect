@@ -1,7 +1,7 @@
 import type { Job } from "../store/store.js";
 
-/** Transient or fatal ways a `claude -p` call can fail. */
-export type RunnerFailure = "timeout" | "rate_limit" | "auth_expired";
+/** Transient ("timeout", "rate_limit") or fatal ("auth_expired", unclassified "error") ways a `claude -p` call can fail. */
+export type RunnerFailure = "timeout" | "rate_limit" | "auth_expired" | "error";
 
 export type RunnerResult<T> = { ok: true; value: T } | { ok: false; failure: RunnerFailure };
 

@@ -25,12 +25,16 @@ export function classifyFailure(text: string): RunnerFailure | undefined {
   return undefined;
 }
 
+/** Unclassified failures are never retried: re-driving the browser blindly is unsafe. */
+export function failureFromOutput(text: string): RunnerFailure {
+  return classifyFailure(text) ?? "error";
+}
+
 /** Parses the act reply; anything unrecognised is treated as a checkpoint so the worker stops safely. */
 export function parseActReply(text: string): ActOutcome {
   const t = text.toUpperCase();
-  if (t.includes("ALREADY_CONNECTED")) return "already_connected";
   if (t.includes("CHECKPOINT")) return "checkpoint";
-  if (t.includes("PENDING") && !t.includes("CONNECTED")) return "pending";
+  if (t.includes("ALREADY_CONNECTED")) return "already_connected";
   if (t.includes("CONNECTED")) return "connected";
   if (t.includes("PENDING")) return "pending";
   return "checkpoint";
@@ -54,8 +58,7 @@ function runClaude(prompt: string, timeoutMs: number): Promise<RunnerResult<stri
           isError = true;
         }
         if (isError) {
-          const failure = classifyFailure(`${result}\n${stderr}\n${stdout}`);
-          resolve({ ok: false, failure: failure ?? "timeout" }); return;
+          resolve({ ok: false, failure: failureFromOutput(`${result}\n${stderr}\n${stdout}`) }); return;
         }
         resolve({ ok: true, value: result });
       },

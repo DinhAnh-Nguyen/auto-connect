@@ -19,7 +19,7 @@ describe("weekly summary", () => {
       at("2026-03-02T10:00:00Z");
       const j = store.enqueue({ query: `p${String(i)}` });
       at(new Date(Date.parse("2026-03-02T10:00:00Z") + i * 60_000).toISOString());
-      if (i === 1) store.setStatus(j.id, "needs_confirmation", { candidates: [{ name: "a", url: "u" }] });
+      if (i === 1) store.setStatus(j.id, "needs_confirmation", { candidates: [{ name: "a", linkedinUrl: "https://l/a", rubric: { nameMatch: "partial", companyMatch: "unknown", titleContextMatch: "unknown", uniqueResult: false }, confidence: 0.5 }] });
       else if (i === 2) store.setStatus(j.id, "error");
       else if (i === 3) store.setStatus(j.id, "connected", { linkedinUrl: "u3" });
       else store.setStatus(j.id, "already_connected");

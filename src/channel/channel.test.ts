@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { openStore, type Job } from "../store/store.js";
 import { createChannel } from "./channel.js";
+import { renderReply } from "./replies.js";
 import type { Reply, Sender } from "./types.js";
 
 function setup() {
@@ -71,13 +72,24 @@ describe("channel", () => {
     expect(store.getJob(job.id)?.pushedAt).not.toBeNull();
   });
 
-  it("checkpoint reply is urgent and pauses the queue", async () => {
+  it("checkpoint reply is urgent and leaves pausing to the worker", async () => {
     const { store, sent, channel } = setup();
     const job = store.enqueue({ query: "x" });
     store.setStatus(job.id, "checkpoint");
     await channel.report(store.getJob(job.id) as Job);
     expect(sent[0]?.urgent).toBe(true);
-    expect(store.isPaused()).toBe(true);
+    expect(store.isPaused()).toBe(false);
+  });
+
+  it("replies in the language persisted on the job, and the summary uses the latest job's language", async () => {
+    const { store, sent, channel } = setup();
+    await channel.handleMessage(msg("connecte avec Ada"));
+    expect(store.getJob(1)?.lang).toBe("fr");
+    store.setStatus(1, "error");
+    await channel.report(store.getJob(1) as Job);
+    expect(sent[1]?.text).toBe(renderReply(store.getJob(1) as Job, "fr").text);
+    await channel.sendWeeklySummary();
+    expect(sent[2]?.text).toContain("Résumé");
   });
 
   it("tapping a candidate runs onConfirm with that candidate's url", async () => {
@@ -85,8 +97,8 @@ describe("channel", () => {
     const job = store.enqueue({ query: "Jane" });
     store.setStatus(job.id, "needs_confirmation", {
       candidates: [
-        { name: "A", url: "https://l/a" },
-        { name: "B", url: "https://l/b" },
+        { name: "A", linkedinUrl: "https://l/a", rubric: { nameMatch: "partial", companyMatch: "unknown", titleContextMatch: "unknown", uniqueResult: false }, confidence: 0.5 },
+        { name: "B", linkedinUrl: "https://l/b", rubric: { nameMatch: "partial", companyMatch: "unknown", titleContextMatch: "unknown", uniqueResult: false }, confidence: 0.5 },
       ],
     });
     await channel.handleTap({ chatId: "42", data: `confirm:${String(job.id)}:1` });
@@ -97,7 +109,7 @@ describe("channel", () => {
   it("ignores malformed or out-of-range taps", async () => {
     const { store, channel, confirms } = setup();
     const job = store.enqueue({ query: "Jane" });
-    store.setStatus(job.id, "needs_confirmation", { candidates: [{ name: "A", url: "u" }] });
+    store.setStatus(job.id, "needs_confirmation", { candidates: [{ name: "A", linkedinUrl: "u", rubric: { nameMatch: "partial", companyMatch: "unknown", titleContextMatch: "unknown", uniqueResult: false }, confidence: 0.5 }] });
     await channel.handleTap({ chatId: "42", data: "confirm:1:5" });
     await channel.handleTap({ chatId: "42", data: "garbage" });
     expect(confirms).toEqual([]);

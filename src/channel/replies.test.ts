@@ -1,3 +1,4 @@
+import type { ScoredCandidate } from "../resolve/index.js";
 import { describe, expect, it } from "vitest";
 import type { Job, JobStatus } from "../store/store.js";
 import { renderReply } from "./replies.js";
@@ -14,14 +15,15 @@ const job = (status: JobStatus, extra: Partial<Job> = {}): Job => ({
   startedAt: null,
   pushedAt: null,
   attempts: 0,
+  lang: "en",
   ...extra,
 });
 
-const candidates = [
-  { name: "Jane Doe", headline: "PM at Shopify", url: "https://www.linkedin.com/in/jane1" },
-  { name: "Jane Doe", headline: "Designer", url: "https://www.linkedin.com/in/jane2" },
-  { name: "Jane D.", headline: "CEO", url: "https://www.linkedin.com/in/jane3" },
-  { name: "Jane Dow", headline: "Dev", url: "https://www.linkedin.com/in/jane4" },
+const candidates: ScoredCandidate[] = [
+  { name: "Jane Doe", title: "PM at Shopify", linkedinUrl: "https://www.linkedin.com/in/jane1", rubric: { nameMatch: "partial", companyMatch: "unknown", titleContextMatch: "unknown", uniqueResult: false }, confidence: 0.5 },
+  { name: "Jane Doe", title: "Designer", linkedinUrl: "https://www.linkedin.com/in/jane2", rubric: { nameMatch: "partial", companyMatch: "unknown", titleContextMatch: "unknown", uniqueResult: false }, confidence: 0.5 },
+  { name: "Jane D.", title: "CEO", linkedinUrl: "https://www.linkedin.com/in/jane3", rubric: { nameMatch: "partial", companyMatch: "unknown", titleContextMatch: "unknown", uniqueResult: false }, confidence: 0.5 },
+  { name: "Jane Dow", title: "Dev", linkedinUrl: "https://www.linkedin.com/in/jane4", rubric: { nameMatch: "partial", companyMatch: "unknown", titleContextMatch: "unknown", uniqueResult: false }, confidence: 0.5 },
 ];
 
 const statuses: JobStatus[] = [

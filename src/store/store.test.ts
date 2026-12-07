@@ -1,3 +1,4 @@
+import type { ScoredCandidate } from "../resolve/index.js";
 import { describe, expect, it } from "vitest";
 import { openStore } from "./store.js";
 
@@ -54,8 +55,8 @@ describe("queue", () => {
   it("stores candidates for needs_confirmation", () => {
     const { store } = setup();
     const j = store.enqueue({ query: "Ada" });
-    store.setStatus(j.id, "needs_confirmation", { candidates: [{ url: "u1" }, { url: "u2" }] });
-    expect(store.getJob(j.id)?.candidates).toEqual([{ url: "u1" }, { url: "u2" }]);
+    store.setStatus(j.id, "needs_confirmation", { candidates: [cand("u1"), cand("u2")] });
+    expect(store.getJob(j.id)?.candidates).toEqual([cand("u1"), cand("u2")]);
   });
 });
 
@@ -108,5 +109,20 @@ describe("pause/resume", () => {
     store.resume();
     expect(store.isPaused()).toBe(false);
     expect(store.nextJob()?.id).toBe(j.id);
+  });
+});
+
+const cand = (linkedinUrl: string): ScoredCandidate => ({
+  name: "n",
+  linkedinUrl,
+  rubric: { nameMatch: "partial", companyMatch: "unknown", titleContextMatch: "unknown", uniqueResult: false },
+  confidence: 0.5,
+});
+
+describe("job language", () => {
+  it("defaults to en and persists the given lang", () => {
+    const { store } = setup();
+    expect(store.enqueue({ query: "a" }).lang).toBe("en");
+    expect(store.getJob(store.enqueue({ query: "b", lang: "fr" }).id)?.lang).toBe("fr");
   });
 });

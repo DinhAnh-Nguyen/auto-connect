@@ -1,6 +1,6 @@
 import type { Job } from "../store/store.js";
 
-export type Lang = "en" | "fr";
+export type { Lang } from "../store/store.js";
 
 export interface Button {
   label: string;

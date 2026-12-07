@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { parseEnv, type Env } from "./env.js";
 
 const Schema = z.object({
   AUTH_TOKEN: z.string().min(16, "must be at least 16 characters"),
@@ -20,19 +21,15 @@ export interface AppConfig {
   pollIntervalMs: number;
 }
 
-export function loadConfig(env: Record<string, string | undefined>): AppConfig {
-  const p = Schema.safeParse(env);
-  if (!p.success) {
-    throw new Error(`Invalid config: ${p.error.issues.map((i) => `${i.path.join(".")} ${i.message}`).join("; ")}`);
-  }
-  const d = p.data;
+export function loadConfig(env: Env): AppConfig {
+  const vars = parseEnv(Schema, env, "config");
   return {
-    authToken: d.AUTH_TOKEN,
-    port: d.PORT,
-    dailyCap: d.DAILY_CAP,
-    threshold: d.CONFIDENCE_THRESHOLD,
-    timeZone: d.TIMEZONE,
-    dbPath: d.DB_PATH,
-    pollIntervalMs: d.POLL_INTERVAL_MS,
+    authToken: vars.AUTH_TOKEN,
+    port: vars.PORT,
+    dailyCap: vars.DAILY_CAP,
+    threshold: vars.CONFIDENCE_THRESHOLD,
+    timeZone: vars.TIMEZONE,
+    dbPath: vars.DB_PATH,
+    pollIntervalMs: vars.POLL_INTERVAL_MS,
   };
 }

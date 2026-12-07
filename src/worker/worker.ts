@@ -1,3 +1,4 @@
+import type { ScoredCandidate } from "../resolve/index.js";
 import { decide, parseResolveOutput } from "../resolve/index.js";
 import type { ActOutcome, Reporter, Runner, RunnerFailure } from "../runner/types.js";
 import type { Job, JobStatus, Store } from "../store/store.js";
@@ -49,9 +50,13 @@ export function createWorker(deps: WorkerDeps): Worker {
   };
 
   const fail = async (id: number, failure: RunnerFailure): Promise<void> => {
+    if (failure === "error") {
+      await finish(id, "error");
+      return;
+    }
     if (failure === "auth_expired") {
       store.pause("claude auth expired");
-      await finish(id, "paused");
+      store.setStatus(id, "queued");
       return;
     }
     const attempts = store.getJob(id)?.attempts ?? 0;
@@ -68,9 +73,7 @@ export function createWorker(deps: WorkerDeps): Worker {
     store.setStatus(id, "running");
     if (job.linkedinUrl !== null) {
       // Confirmed by the owner: skip Resolve, keep dedupe, cap, delay and checkpoint.
-      const name = (job.candidates as { name?: string; linkedinUrl?: string }[] | null)?.find(
-        (c) => c.linkedinUrl === job.linkedinUrl,
-      )?.name;
+      const name = job.candidates?.find((c) => c.linkedinUrl === job.linkedinUrl)?.name;
       return act(id, note, { linkedinUrl: job.linkedinUrl, name: name ?? null, confidence: job.confidence ?? 1 });
     }
     const resolved = await runner.resolve({ query, note });
@@ -97,7 +100,7 @@ export function createWorker(deps: WorkerDeps): Worker {
   const act = async (
     id: number,
     note: string | null,
-    top: { linkedinUrl: string; name: string | null; confidence: number },
+    top: Pick<ScoredCandidate, "linkedinUrl" | "confidence"> & { name: string | null },
   ): Promise<void> => {
     const patch = { confidence: top.confidence, linkedinUrl: top.linkedinUrl };
     const met = store.findMet(top.linkedinUrl);

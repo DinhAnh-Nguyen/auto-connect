@@ -143,10 +143,29 @@ describe("safety rails", () => {
     const a = store.enqueue({ query: "A" });
     const b = store.enqueue({ query: "B" });
     await worker.runUntilIdle();
-    expect(store.getJob(a.id)?.status).toBe("paused");
+    expect(store.getJob(a.id)?.status).toBe("queued");
     expect(store.isPaused()).toBe(true);
     expect(store.getJob(b.id)?.status).toBe("queued");
-    expect(log.notified.map((n) => n.status)).toEqual(["paused"]);
+    expect(log.notified).toEqual([]);
+  });
+
+  it("runs the requeued job after resume when auth had expired", async () => {
+    const { store, worker } = setup({ resolve: [{ ok: false, failure: "auth_expired" }] });
+    const a = store.enqueue({ query: "A" });
+    await worker.runUntilIdle();
+    expect(store.isPaused()).toBe(true);
+    store.resume();
+    await worker.runUntilIdle();
+    expect(store.getJob(a.id)?.status).toBe("connected");
+  });
+
+  it("errors without retrying on an unclassified failure", async () => {
+    const { store, worker, log } = setup({ resolve: [{ ok: false, failure: "error" }] });
+    const a = store.enqueue({ query: "A" });
+    await worker.runUntilIdle();
+    expect(store.getJob(a.id)?.status).toBe("error");
+    expect(log.resolve).toBe(1);
+    expect(log.act).toBe(0);
   });
 });
 

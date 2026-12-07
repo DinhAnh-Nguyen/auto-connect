@@ -1,19 +1,20 @@
-import { z } from "zod";
 import type { Job } from "../store/store.js";
 import type { Lang, Reply } from "./types.js";
 
-const CandidateSchema = z.object({ name: z.string(), headline: z.string().optional(), url: z.string() });
-export type Candidate = z.infer<typeof CandidateSchema>;
+export interface Candidate {
+  name: string;
+  headline?: string;
+  url: string;
+}
 
 export const MAX_BUTTONS = 3;
 
 export function parseCandidates(job: Job): Candidate[] {
-  const out: Candidate[] = [];
-  for (const c of job.candidates ?? []) {
-    const p = CandidateSchema.safeParse(c);
-    if (p.success) out.push(p.data);
-  }
-  return out.slice(0, MAX_BUTTONS);
+  return (job.candidates ?? []).slice(0, MAX_BUTTONS).map((c) => ({
+    name: c.name,
+    ...(c.title !== undefined && { headline: c.title }),
+    url: c.linkedinUrl,
+  }));
 }
 
 const T = {

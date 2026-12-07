@@ -23,7 +23,7 @@ afterEach(() => {
   for (const s of servers.splice(0)) s.close();
 });
 
-async function setup(opts: { strong?: boolean } = {}) {
+async function setup(opts: { strong?: boolean; runner?: Runner } = {}) {
   let now = 1_000_000;
   const store = openStore({ path: ":memory:" });
   const sent: Reply[] = [];
@@ -38,7 +38,7 @@ async function setup(opts: { strong?: boolean } = {}) {
     ownerChatId: "1",
     dailyCap: 5,
   });
-  const runner: Runner = {
+  const runner: Runner = opts.runner ?? {
     resolve: () => Promise.resolve({ ok: true, value: JSON.stringify({ candidates: [candidate(opts.strong ?? true)] }) }),
     act: () => Promise.resolve({ ok: true, value: "connected" }),
   };
@@ -88,6 +88,15 @@ describe("auth", () => {
 });
 
 describe("POST /v1/connect", () => {
+  it("responds 202 with a jobId without waiting on a runner that never resolves", async () => {
+    const { call } = await setup({ runner: { resolve: () => new Promise(() => undefined), act: () => new Promise(() => undefined) } });
+    const t0 = Date.now();
+    const res = await call("POST", "/v1/connect", { body: { query: "Ada" } });
+    expect(res.status).toBe(202);
+    expect(typeof res.json.jobId).toBe("number");
+    expect(Date.now() - t0).toBeLessThan(1000);
+  });
+
   it("returns 202 with a jobId, then worker and channel report end to end", async () => {
     const { call, worker, sent, store } = await setup();
     const res = await call("POST", "/v1/connect", { body: { query: "Ada at Acme", note: "hi" } });

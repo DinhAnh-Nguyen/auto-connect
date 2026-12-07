@@ -1,4 +1,8 @@
 import { DatabaseSync } from "node:sqlite";
+import type { ScoredCandidate } from "../resolve/index.js";
+
+/** Reply language of the owner who created a job. */
+export type Lang = "en" | "fr";
 
 export type JobStatus =
   | "queued"
@@ -19,16 +23,18 @@ export interface Job {
   status: JobStatus;
   confidence: number | null;
   linkedinUrl: string | null;
-  candidates: unknown[] | null;
+  candidates: ScoredCandidate[] | null;
   createdAt: string;
   startedAt: string | null;
   pushedAt: string | null;
   /** How many times the job has been requeued after a transient failure. */
   attempts: number;
+  lang: Lang;
 }
 
 export interface EnqueueInput {
   query: string;
+  lang?: Lang;
   note?: string;
   idempotencyKey?: string;
 }
@@ -36,7 +42,7 @@ export interface EnqueueInput {
 export interface StatusPatch {
   confidence?: number;
   linkedinUrl?: string;
-  candidates?: unknown[];
+  candidates?: ScoredCandidate[];
 }
 
 export interface MetEntry {
@@ -61,6 +67,8 @@ export interface Store {
   getJob(id: number): Job | undefined;
   /** Jobs created at or after the ISO timestamp, oldest first. */
   jobsSince(iso: string): Job[];
+  /** Most recently created job, if any. */
+  lastJob(): Job | undefined;
   /** Oldest queued job, or undefined when empty or paused. */
   nextJob(): Job | undefined;
   /** Sets the status. "running" stamps startedAt; connected/pending count against today's cap. */
@@ -93,6 +101,7 @@ interface JobRow {
   started_at: string | null;
   pushed_at: string | null;
   attempts: number;
+  lang: Lang;
 }
 
 interface MetRow {
@@ -135,11 +144,12 @@ const toJob = (r: JobRow): Job => ({
   status: r.status,
   confidence: r.confidence,
   linkedinUrl: r.linkedin_url,
-  candidates: r.candidates === null ? null : (JSON.parse(r.candidates) as unknown[]),
+  candidates: r.candidates === null ? null : (JSON.parse(r.candidates) as ScoredCandidate[]),
   createdAt: r.created_at,
   startedAt: r.started_at,
   pushedAt: r.pushed_at,
   attempts: r.attempts,
+  lang: r.lang,
 });
 
 export function openStore(opts: OpenStoreOptions): Store {
@@ -158,6 +168,7 @@ export function openStore(opts: OpenStoreOptions): Store {
   const cols = db.prepare("PRAGMA table_info(jobs)").all() as { name: string }[];
   if (!cols.some((c) => c.name === "run_after")) db.exec("ALTER TABLE jobs ADD COLUMN run_after TEXT");
   if (!cols.some((c) => c.name === "attempts")) db.exec("ALTER TABLE jobs ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0");
+  if (!cols.some((c) => c.name === "lang")) db.exec("ALTER TABLE jobs ADD COLUMN lang TEXT NOT NULL DEFAULT 'en'");
 
   const getJob = (id: number): Job | undefined => {
     const row = db.prepare("SELECT * FROM jobs WHERE id = ?").get(id) as JobRow | undefined;
@@ -167,7 +178,7 @@ export function openStore(opts: OpenStoreOptions): Store {
     (db.prepare("SELECT value FROM meta WHERE key = ?").get(key) as { value: string } | undefined)?.value;
 
   return {
-    enqueue({ query, note, idempotencyKey }) {
+    enqueue({ query, note, idempotencyKey, lang }) {
       if (idempotencyKey !== undefined) {
         const existing = db.prepare("SELECT * FROM jobs WHERE idempotency_key = ?").get(idempotencyKey) as
           | JobRow
@@ -175,14 +186,18 @@ export function openStore(opts: OpenStoreOptions): Store {
         if (existing) return toJob(existing);
       }
       const res = db
-        .prepare("INSERT INTO jobs (query, note, status, idempotency_key, created_at) VALUES (?, ?, 'queued', ?, ?)")
-        .run(query, note ?? null, idempotencyKey ?? null, stamp());
+        .prepare("INSERT INTO jobs (query, note, status, idempotency_key, created_at, lang) VALUES (?, ?, 'queued', ?, ?, ?)")
+        .run(query, note ?? null, idempotencyKey ?? null, stamp(), lang ?? "en");
       return getJob(Number(res.lastInsertRowid)) as Job;
     },
     getJob,
     jobsSince(iso) {
       const rows = db.prepare("SELECT * FROM jobs WHERE created_at >= ? ORDER BY id").all(iso) as unknown as JobRow[];
       return rows.map(toJob);
+    },
+    lastJob() {
+      const row = db.prepare("SELECT * FROM jobs ORDER BY id DESC LIMIT 1").get() as JobRow | undefined;
+      return row && toJob(row);
     },
     nextJob() {
       if (getMeta("paused") !== undefined) return undefined;
