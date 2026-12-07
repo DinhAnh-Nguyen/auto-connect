@@ -200,7 +200,7 @@ describe("retry backoff", () => {
   });
 });
 
-describe("LinkedIn search fallback (ADR-0012)", () => {
+describe("LinkedIn search alongside Resolve (ADR-0012, ADR-0013)", () => {
   it("not confident on web: one LinkedIn search finds a confident match and connects", async () => {
     const { store, worker, log } = setup({ resolve: [{ ok: true, value: weak }], search: [{ ok: true, value: { kind: "results", json: strong } }], searchCap: 15 });
     const job = store.enqueue({ query: "Jane, SAIT student" });
@@ -210,11 +210,20 @@ describe("LinkedIn search fallback (ADR-0012)", () => {
     expect(store.searchesToday()).toBe(1);
   });
 
-  it("skips the search when the web match is already confident", async () => {
+  it("searches alongside web Resolve even when the web match is confident", async () => {
     const { worker, store, log } = setup({ searchCap: 15 });
-    store.enqueue({ query: "Jane" });
+    const job = store.enqueue({ query: "Jane" });
     await worker.runUntilIdle();
-    expect(log.search).toBe(0);
+    expect(log.search).toBe(1);
+    expect(log.delays).toBe(2);
+    expect(store.getJob(job.id)?.status).toBe("connected");
+  });
+
+  it("a failed web Resolve still connects when the LinkedIn search is confident", async () => {
+    const { store, worker } = setup({ resolve: [{ ok: false, failure: "timeout" }], search: [{ ok: true, value: { kind: "results", json: strong } }], searchCap: 15 });
+    const job = store.enqueue({ query: "Jane" });
+    await worker.runUntilIdle();
+    expect(store.getJob(job.id)?.status).toBe("connected");
   });
 
   it("respects the daily search cap", async () => {

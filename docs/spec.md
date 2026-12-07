@@ -10,7 +10,7 @@ From a phone, with zero taps after speaking, Claude finds a person I met and sen
 4. **Worker.** One job runs at a time, in order, from the SQLite queue (ADR-0005).
 5. **Resolve.** The worker runs `claude -p` with the resolve prompt. Claude uses web search and returns candidates, each with a filled-in **rubric**. The server computes **confidence** from the rubric with a pure function (ADR-0004).
 6. **Dedupe.** If the top candidate's LinkedIn URL is already in the met log, skip Act and report its last known status. A skipped job does not count against the cap.
-7. **Act.** If confidence ≥ `CONFIDENCE_THRESHOLD` (default 0.85) and today's cap isn't used up, wait a random 20–90 s, then Claude uses Playwright MCP to open the profile and click Connect. It adds a note only if one was given.
+7. **Act.** If confidence ≥ `CONFIDENCE_THRESHOLD` (default 0.85) and today's cap isn't used up, wait a random 5–15 s (ADR-0013), then Claude uses Playwright MCP to open the profile and click Connect. It adds a note only if one was given.
    Otherwise the result is `needs_confirmation` with the top 3 candidates.
 8. **Notify.** The server replies in the same chat (ADR-0011), in English or French to match the request. A `needs_confirmation` reply has one inline button per candidate (up to 3).
 9. **Confirm.** Tapping a candidate button (or calling `POST /v1/connect/confirm { jobId, linkedinUrl }`) skips Resolve but still goes through dedupe, the cap, the delay and the checkpoint check.
@@ -47,7 +47,7 @@ A single SQLite file (`node:sqlite`, no dependencies) holds the jobs, the met lo
 
 ## Constraints
 - Free: Oracle Cloud always-free VM, Claude Code signed in with the owner's own Pro account, Playwright with a persistent Chrome profile.
-- Safety rails: `DAILY_CAP` (default 5), a random 20–90 s delay before acting, stop and pause on checkpoint, a serial queue.
+- Safety rails: `DAILY_CAP` (default 5), a random 5–15 s delay before each browser step (ADR-0013), stop and pause on checkpoint, a serial queue.
 - HTTPS via Caddy or a Cloudflare tunnel. Personal values (token, Telegram bot token and owner chat id, threshold, cap) live in `.env`. They are personal data that stay on the owner's server, in the spirit of PIPEDA.
 
 ## Open questions

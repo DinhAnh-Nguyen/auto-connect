@@ -5,6 +5,20 @@ import type { ActOutcome, Runner, RunnerFailure, RunnerResult, SearchOutcome } f
 
 export const CLAUDE_TIMEOUT_MS = 4 * 60_000;
 
+/** Env vars that would make `claude -p` bill an API account instead of the owner's Pro login. */
+export const API_BILLING_VARS = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX"] as const;
+
+/** The child env without API billing vars, so `claude -p` can only use the Pro subscription login (ADR-0001). */
+export function claudeEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const blocked = new Set<string>(API_BILLING_VARS);
+  return Object.fromEntries(Object.entries(env).filter(([name]) => !blocked.has(name)));
+}
+
+/** Model for every `claude -p` step. CLAUDE_MODEL wins; sonnet keeps a request near 90 s (ADR-0013). */
+export function claudeModel(env: NodeJS.ProcessEnv = process.env): string {
+  return env.CLAUDE_MODEL?.trim() || "sonnet";
+}
+
 /** Tools each step may use; `claude -p` denies any tool not listed. */
 export const RESOLVE_TOOLS = "WebSearch,WebFetch";
 export const ACT_TOOLS = "mcp__playwright__*";
@@ -90,8 +104,8 @@ function runClaude(prompt: string, tools: string, timeoutMs: number): Promise<Ru
   return new Promise((resolve) => {
     execFile(
       claudeBin(),
-      ["-p", prompt, "--output-format", "json", "--allowedTools", tools],
-      { timeout: timeoutMs, maxBuffer: 10 * 1024 * 1024, windowsHide: true },
+      ["-p", prompt, "--output-format", "json", "--model", claudeModel(), "--allowedTools", tools],
+      { env: claudeEnv(), timeout: timeoutMs, maxBuffer: 10 * 1024 * 1024, windowsHide: true },
       (err, stdout, stderr) => {
         if (err && "killed" in err && err.killed) { resolve({ ok: false, failure: "timeout" }); return; }
         let result = "";
