@@ -1,0 +1,43 @@
+import type { Job } from "../store/store.js";
+
+export type Lang = "en" | "fr";
+
+export interface Button {
+  label: string;
+  /** Opaque callback payload returned on tap. */
+  data: string;
+}
+
+export interface Reply {
+  text: string;
+  urgent: boolean;
+  buttons: Button[];
+}
+
+/** Outbound transport to the owner's chat. */
+export interface Sender {
+  send(reply: Reply): Promise<void>;
+}
+
+export interface Inbound {
+  chatId: string;
+  text: string;
+  /** Transport-unique message id, used for idempotency. */
+  messageId: string;
+}
+
+export interface Tap {
+  chatId: string;
+  data: string;
+}
+
+/** A chat channel: inbound message -> job, job status -> reply. Doubles as the worker's reporter. */
+export interface Channel {
+  handleMessage(msg: Inbound): Promise<void>;
+  handleTap(tap: Tap): Promise<void>;
+  /** Called by the worker with a job's final status. */
+  report(job: Job): Promise<void>;
+  sendWeeklySummary(): Promise<void>;
+  /** Wired later by the API/worker: runs confirm for the tapped candidate. */
+  onConfirm: (jobId: number, linkedinUrl: string) => void | Promise<void>;
+}

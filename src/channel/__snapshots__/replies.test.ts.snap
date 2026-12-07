@@ -1,0 +1,171 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`renderReply > snapshot already_connected en 1`] = `
+{
+  "buttons": [],
+  "text": "Already connected: https://www.linkedin.com/in/jane",
+  "urgent": false,
+}
+`;
+
+exports[`renderReply > snapshot already_connected fr 1`] = `
+{
+  "buttons": [],
+  "text": "Déjà connecté : https://www.linkedin.com/in/jane",
+  "urgent": false,
+}
+`;
+
+exports[`renderReply > snapshot cap_reached en 1`] = `
+{
+  "buttons": [],
+  "text": "Daily cap reached. This request will wait for tomorrow.",
+  "urgent": false,
+}
+`;
+
+exports[`renderReply > snapshot cap_reached fr 1`] = `
+{
+  "buttons": [],
+  "text": "Limite quotidienne atteinte. Cette demande attendra demain.",
+  "urgent": false,
+}
+`;
+
+exports[`renderReply > snapshot checkpoint en 1`] = `
+{
+  "buttons": [],
+  "text": "URGENT: LinkedIn showed a checkpoint or captcha. The queue is paused. Solve it in the browser, then resume.",
+  "urgent": true,
+}
+`;
+
+exports[`renderReply > snapshot checkpoint fr 1`] = `
+{
+  "buttons": [],
+  "text": "URGENT : LinkedIn a demandé une vérification ou un captcha. La file est en pause. Résolvez-le dans le navigateur, puis reprenez.",
+  "urgent": true,
+}
+`;
+
+exports[`renderReply > snapshot connected en 1`] = `
+{
+  "buttons": [],
+  "text": "Connected: https://www.linkedin.com/in/jane",
+  "urgent": false,
+}
+`;
+
+exports[`renderReply > snapshot connected fr 1`] = `
+{
+  "buttons": [],
+  "text": "Connecté : https://www.linkedin.com/in/jane",
+  "urgent": false,
+}
+`;
+
+exports[`renderReply > snapshot error en 1`] = `
+{
+  "buttons": [],
+  "text": "Something went wrong with request #7.",
+  "urgent": false,
+}
+`;
+
+exports[`renderReply > snapshot error fr 1`] = `
+{
+  "buttons": [],
+  "text": "Un problème est survenu avec la demande n°7.",
+  "urgent": false,
+}
+`;
+
+exports[`renderReply > snapshot needs_confirmation en 1`] = `
+{
+  "buttons": [
+    {
+      "data": "confirm:7:0",
+      "label": "Jane Doe - PM at Shopify",
+    },
+    {
+      "data": "confirm:7:1",
+      "label": "Jane Doe - Designer",
+    },
+    {
+      "data": "confirm:7:2",
+      "label": "Jane D. - CEO",
+    },
+  ],
+  "text": "Not sure who you mean by "Jane Doe, PM at Shopify". Which one?",
+  "urgent": false,
+}
+`;
+
+exports[`renderReply > snapshot needs_confirmation fr 1`] = `
+{
+  "buttons": [
+    {
+      "data": "confirm:7:0",
+      "label": "Jane Doe - PM at Shopify",
+    },
+    {
+      "data": "confirm:7:1",
+      "label": "Jane Doe - Designer",
+    },
+    {
+      "data": "confirm:7:2",
+      "label": "Jane D. - CEO",
+    },
+  ],
+  "text": "Je ne suis pas sûr de qui vous parlez avec « Jane Doe, PM at Shopify ». Lequel ?",
+  "urgent": false,
+}
+`;
+
+exports[`renderReply > snapshot paused en 1`] = `
+{
+  "buttons": [],
+  "text": "The queue is paused, so this request is waiting.",
+  "urgent": false,
+}
+`;
+
+exports[`renderReply > snapshot paused fr 1`] = `
+{
+  "buttons": [],
+  "text": "La file est en pause, la demande est donc en attente.",
+  "urgent": false,
+}
+`;
+
+exports[`renderReply > snapshot pending en 1`] = `
+{
+  "buttons": [],
+  "text": "Invitation sent, waiting for them to accept: https://www.linkedin.com/in/jane",
+  "urgent": false,
+}
+`;
+
+exports[`renderReply > snapshot pending fr 1`] = `
+{
+  "buttons": [],
+  "text": "Invitation envoyée, en attente de son acceptation : https://www.linkedin.com/in/jane",
+  "urgent": false,
+}
+`;
+
+exports[`renderReply > snapshot queued en 1`] = `
+{
+  "buttons": [],
+  "text": "Queued (#7).",
+  "urgent": false,
+}
+`;
+
+exports[`renderReply > snapshot queued fr 1`] = `
+{
+  "buttons": [],
+  "text": "En file d'attente (#7).",
+  "urgent": false,
+}
+`;

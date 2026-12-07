@@ -57,6 +57,8 @@ export interface OpenStoreOptions {
 export interface Store {
   enqueue(input: EnqueueInput): Job;
   getJob(id: number): Job | undefined;
+  /** Jobs created at or after the ISO timestamp, oldest first. */
+  jobsSince(iso: string): Job[];
   /** Oldest queued job, or undefined when empty or paused. */
   nextJob(): Job | undefined;
   /** Sets the status. "running" stamps startedAt; connected/pending count against today's cap. */
@@ -167,6 +169,10 @@ export function openStore(opts: OpenStoreOptions): Store {
       return getJob(Number(res.lastInsertRowid)) as Job;
     },
     getJob,
+    jobsSince(iso) {
+      const rows = db.prepare("SELECT * FROM jobs WHERE created_at >= ? ORDER BY id").all(iso) as unknown as JobRow[];
+      return rows.map(toJob);
+    },
     nextJob() {
       if (getMeta("paused") !== undefined) return undefined;
       const row = db.prepare("SELECT * FROM jobs WHERE status = 'queued' ORDER BY id LIMIT 1").get() as
