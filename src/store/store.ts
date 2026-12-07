@@ -82,6 +82,8 @@ export interface Store {
   confirm(id: number, linkedinUrl: string): void;
   /** Queued or running jobs created before this one: how many requests are ahead of it. */
   queuedAhead(id: number): number;
+  /** Jobs waiting or running, for /status. */
+  queuedCount(): number;
   /**
    * The job waiting on the owner's reply, if its question was sent in the last 30 min: a needs_note job,
    * or a needs_confirmation job with no candidates (the bot asked for more details).
@@ -261,6 +263,10 @@ export function openStore(opts: OpenStoreOptions): Store {
       db.prepare(
         "UPDATE jobs SET status = 'queued', linkedin_url = ?, run_after = NULL WHERE id = ? AND status = 'needs_confirmation'",
       ).run(linkedinUrl, id);
+    },
+    queuedCount() {
+      const row = db.prepare("SELECT COUNT(*) AS n FROM jobs WHERE status IN ('queued', 'running')").get() as { n: number };
+      return row.n;
     },
     queuedAhead(id) {
       const row = db

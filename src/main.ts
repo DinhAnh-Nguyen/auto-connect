@@ -37,6 +37,7 @@ function main(): void {
     sender: adapter?.sender ?? { send: () => Promise.resolve() },
     ownerChatId: tg?.ownerChatId ?? "",
     dailyCap: cfg.dailyCap,
+    searchCap: cfg.searchCap,
     draftNote: async (job, instruction) => {
       const res = await runner.draftNote({
         query: job.query,
