@@ -51,4 +51,4 @@ A single SQLite file (`node:sqlite`, no dependencies) holds the jobs, the met lo
 - HTTPS via Caddy or a Cloudflare tunnel. Personal values (token, ntfy topic, threshold, cap) live in `.env`.
 
 ## Open questions
-None at the moment. The T2 spike may raise new ones (for example, the Playwright MCP selectors for Connect).
+- **Resolve source (from T2).** WebSearch alone could not find an ordinary person (a student); it returned one wrong namesake, correctly marked `needs_confirmation`. Decide whether resolve also searches inside the logged-in LinkedIn session (adds browser actions to the daily budget), or whether the user can pass a profile URL directly.
