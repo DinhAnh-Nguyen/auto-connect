@@ -1,6 +1,6 @@
 import { enqueueConnect } from "../jobs/enqueue.js";
 import type { Job, Store } from "../store/store.js";
-import { ackReply, followUpReply, parseCandidates, renderReply } from "./replies.js";
+import { ackReply, draftReply, followUpReply, parseCandidates, renderReply } from "./replies.js";
 import { computeWeeklySummary, renderSummary } from "./summary.js";
 import type { Channel, Inbound, Lang, Sender, Tap } from "./types.js";
 
@@ -9,6 +9,8 @@ export interface ChannelOptions {
   sender: Sender;
   ownerChatId: string;
   dailyCap: number;
+  /** Drafts an invitation note for a needs_note job; null when drafting failed. */
+  draftNote?: (job: Job) => Promise<string | null>;
   now?: () => Date;
 }
 
@@ -80,6 +82,25 @@ export function createChannel(opts: ChannelOptions): Channel {
 
     async handleTap(tap: Tap) {
       if (tap.chatId !== ownerChatId) return;
+      const draft = /^(draft|usedraft):(\d+)$/.exec(tap.data);
+      if (draft) {
+        const job = store.getJob(Number(draft[2]));
+        if (job?.status !== "needs_note") return;
+        if (draft[1] === "usedraft") {
+          if (!job.draftNote) return;
+          store.setNote(job.id, job.draftNote);
+          await sender.send(followUpReply({ ...job, note: job.draftNote }, job.lang, "note"));
+          return;
+        }
+        await sender.send(draftReply(job, job.lang, "drafting"));
+        const text = opts.draftNote ? await opts.draftNote(job) : null;
+        if (text) store.setDraft(job.id, text);
+        const latest = store.getJob(job.id) ?? job;
+        // The owner answered with their own note while the draft was being written: stay quiet.
+        if (latest.status !== "needs_note") return;
+        await sender.send(draftReply(latest, job.lang, text ? "shown" : "failed"));
+        return;
+      }
       const skip = /^nonote:(\d+)$/.exec(tap.data);
       if (skip) {
         const job = store.getJob(Number(skip[1]));

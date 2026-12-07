@@ -20,6 +20,8 @@ export interface Runner {
    * logged-in browser, read only. Returns resolve-shaped JSON, or "checkpoint" if LinkedIn challenged.
    */
   searchLinkedIn(job: Pick<Job, "query" | "note">): Promise<RunnerResult<SearchOutcome>>;
+  /** Drafts a short invitation note (no tools) for the owner to approve; never sent without approval. */
+  draftNote(input: { query: string; name: string; title: string | null }): Promise<RunnerResult<string>>;
   /** Opens the profile with Playwright MCP and clicks Connect, adding the note only if given. */
   act(input: { linkedinUrl: string; note: string | null }): Promise<RunnerResult<ActOutcome>>;
 }

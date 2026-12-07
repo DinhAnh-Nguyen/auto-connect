@@ -31,6 +31,8 @@ export interface Job {
   /** How many times the job has been requeued after a transient failure. */
   attempts: number;
   lang: Lang;
+  /** Note drafted by Claude for the owner to approve (needs_note only). */
+  draftNote: string | null;
 }
 
 export interface EnqueueInput {
@@ -89,6 +91,8 @@ export interface Store {
   amendQuery(id: number, details: string): void;
   /** Sets the invite note of a needs_note job ("" = send without a note) and queues it to connect. */
   setNote(id: number, note: string): void;
+  /** Stores a drafted note on a needs_note job, for the owner to approve with "Send this". */
+  setDraft(id: number, draft: string): void;
   /** Stamps the time the result push was sent. */
   markPushed(id: number): void;
   capUsedToday(): number;
@@ -118,6 +122,7 @@ interface JobRow {
   pushed_at: string | null;
   attempts: number;
   lang: Lang;
+  draft_note: string | null;
 }
 
 interface MetRow {
@@ -166,6 +171,7 @@ const toJob = (r: JobRow): Job => ({
   pushedAt: r.pushed_at,
   attempts: r.attempts,
   lang: r.lang,
+  draftNote: r.draft_note ?? null,
 });
 
 export function openStore(opts: OpenStoreOptions): Store {
@@ -186,6 +192,7 @@ export function openStore(opts: OpenStoreOptions): Store {
   if (!cols.some((c) => c.name === "attempts")) db.exec("ALTER TABLE jobs ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0");
   if (!cols.some((c) => c.name === "lang")) db.exec("ALTER TABLE jobs ADD COLUMN lang TEXT NOT NULL DEFAULT 'en'");
   if (!cols.some((c) => c.name === "searched_day")) db.exec("ALTER TABLE jobs ADD COLUMN searched_day TEXT");
+  if (!cols.some((c) => c.name === "draft_note")) db.exec("ALTER TABLE jobs ADD COLUMN draft_note TEXT");
 
   const getJob = (id: number): Job | undefined => {
     const row = db.prepare("SELECT * FROM jobs WHERE id = ?").get(id) as JobRow | undefined;
@@ -281,6 +288,9 @@ export function openStore(opts: OpenStoreOptions): Store {
         note,
         id,
       );
+    },
+    setDraft(id, draft) {
+      db.prepare("UPDATE jobs SET draft_note = ? WHERE id = ? AND status = 'needs_note'").run(draft, id);
     },
     markPushed(id) {
       db.prepare("UPDATE jobs SET pushed_at = ? WHERE id = ?").run(stamp(), id);

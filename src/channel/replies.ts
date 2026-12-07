@@ -35,6 +35,11 @@ const T = {
     askNote: (who: string, u: string) =>
       `Found ${who}: ${u}\nWant to add a note to the invite? Reply with the note, or tap below.`,
     noNote: "Send without note",
+    draftIt: "Draft one for me",
+    drafting: "Drafting a note...",
+    draftShown: (d: string) => `Here's a draft (${String(d.length)}/200):\n\n${d}\n\nTap Send this, or reply with your own note.`,
+    useDraft: "Send this",
+    draftFailed: "I couldn't draft a note right now. Reply with your own, or tap Send without note.",
     connectedTo: (who: string, u: string) => `Done! Invitation sent to ${who}: ${u}`,
     queued: (id: number) => `Queued (#${String(id)}).`,
     connected: (u: string) => `Connected: ${u}`,
@@ -62,6 +67,11 @@ const T = {
     askNote: (who: string, u: string) =>
       `Trouvé : ${who} : ${u}\nVoulez-vous ajouter une note à l'invitation ? Répondez avec la note, ou touchez le bouton.`,
     noNote: "Envoyer sans note",
+    draftIt: "Rédige-la pour moi",
+    drafting: "Je rédige une note...",
+    draftShown: (d: string) => `Voici un brouillon (${String(d.length)}/200) :\n\n${d}\n\nTouchez Envoyer celle-ci, ou répondez avec votre propre note.`,
+    useDraft: "Envoyer celle-ci",
+    draftFailed: "Je n'ai pas pu rédiger de note pour l'instant. Répondez avec la vôtre, ou touchez Envoyer sans note.",
     connectedTo: (who: string, u: string) => `C'est fait ! Invitation envoyée à ${who} : ${u}`,
     queued: (id: number) => `En file d'attente (#${String(id)}).`,
     connected: (u: string) => `Connecté : ${u}`,
@@ -102,6 +112,27 @@ export function followUpReply(job: Job, lang: Lang, kind: "details" | "note"): R
   return { text, urgent: false, buttons: [] };
 }
 
+/** Replies for the "Draft one for me" button: in progress, the draft to approve, or a failure. */
+export function draftReply(job: Job, lang: Lang, state: "drafting" | "shown" | "failed"): Reply {
+  const t = T[lang];
+  if (state === "drafting") return { text: t.drafting, urgent: false, buttons: [] };
+  if (state === "failed" || !job.draftNote) return { text: t.draftFailed, urgent: false, buttons: [] };
+  return {
+    text: t.draftShown(job.draftNote),
+    urgent: false,
+    buttons: [
+      { label: t.useDraft, data: `usedraft:${String(job.id)}` },
+      { label: t.noNote, data: `nonote:${String(job.id)}` },
+    ],
+  };
+}
+
+/** The chosen candidate's name and title, for drafting a note. */
+export function chosenPerson(job: Job): { name: string; title: string | null } {
+  const c = job.candidates?.find((x) => x.linkedinUrl === job.linkedinUrl);
+  return { name: c?.name ?? guessName(firstAsk(job)) ?? "them", title: c?.title ?? null };
+}
+
 export function renderReply(job: Job, lang: Lang): Reply {
   const t = T[lang];
   const url = job.linkedinUrl ?? "";
@@ -132,7 +163,10 @@ export function renderReply(job: Job, lang: Lang): Reply {
       return {
         text: t.askNote(who(job), url),
         urgent: false,
-        buttons: [{ label: t.noNote, data: `nonote:${String(job.id)}` }],
+        buttons: [
+          { label: t.draftIt, data: `draft:${String(job.id)}` },
+          { label: t.noNote, data: `nonote:${String(job.id)}` },
+        ],
       };
     case "checkpoint":
       return plain(t.checkpoint, true);

@@ -24,6 +24,7 @@ function setup(opts: { cap?: number; act?: ActOutcome } = {}) {
       return Promise.resolve({ ok: true, value: weak });
     },
     searchLinkedIn: () => Promise.resolve({ ok: true, value: { kind: "results", json: JSON.stringify({ candidates: [] }) } }),
+    draftNote: () => Promise.resolve({ ok: true as const, value: "Hi" }),
     act: () => {
       log.act++;
       return Promise.resolve({ ok: true, value: opts.act ?? "connected" });
