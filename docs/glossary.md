@@ -1,11 +1,23 @@
 # Glossary
 
 - **Query:** the free text I say, e.g. "Jane Doe, PM at Shopify, met at meetup".
-- **Candidate:** a possible match for the person: name, title, company, LinkedIn URL and confidence.
-- **Confidence:** a score from 0 to 1 that a candidate is the person I met.
+- **Candidate:** a possible match for the person: name, title, company, LinkedIn URL, rubric and confidence.
+- **Rubric:** structured match evidence that Claude fills in for a candidate (name match, company match, title/context match, unique result). Claude never outputs a number itself.
+- **Confidence:** a score from 0 to 1 that a candidate is the person I met. Our code computes it from the rubric with a pure, tested function.
+- **Threshold:** `CONFIDENCE_THRESHOLD` (default 0.85). Act runs automatically only at or above it.
 - **Resolve:** turn a query into a ranked list of candidates.
 - **Act:** perform the platform action (send a LinkedIn connection request).
-- **Checkpoint:** any LinkedIn verification, captcha or security wall. The app always stops when it hits one.
-- **Cap:** the most connection requests the app sends per day (`DAILY_CAP`).
-- **Met log:** the record of everyone I asked it to connect with.
+- **Job:** one queued unit of work (a resolve and possibly an act), identified by `jobId`. Jobs run one at a time.
+- **Worker:** the single loop that takes jobs from the queue and runs them.
+- **Confirm:** the second call that picks one candidate from a `needs_confirmation` job.
+- **Dedupe:** skipping Act when the LinkedIn URL is already in the met log.
+- **Checkpoint:** any LinkedIn verification, captcha or security wall. The app always stops and pauses when it hits one.
+- **Paused:** the state after a checkpoint. Jobs queue up but don't run until a manual resume.
+- **Cap:** the most connection requests the app sends per day (`DAILY_CAP`). Deduped jobs don't count.
+- **Push:** the ntfy notification that delivers a job's result to the phone.
+- **Met log:** the SQLite record of everyone I asked it to connect with.
 - **Owner:** the one person a server instance belongs to.
+- **Self-host:** another person running their own instance with their own Claude account and LinkedIn.
+- **Idempotency key:** a UUID the Shortcut sends with each POST so a retry never creates a second job.
+- **Canary:** the daily no-Claude, no-click check that the LinkedIn session is still logged in.
+- **Backoff:** delayed retries (15 min / 1 h / 4 h) when Claude is rate-limited or times out.

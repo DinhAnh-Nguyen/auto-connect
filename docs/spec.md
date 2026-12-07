@@ -1,33 +1,54 @@
-# Spec v0 (draft — refine in first CLI session)
+# Spec v1
 
 ## Goal
 From a phone, with zero taps after speaking, Claude finds a person I met and sends them a LinkedIn connection request. It also saves them as a contact.
 
 ## Flow
-1. **Capture.** I tell the iOS Shortcut a name, company and context (by voice, text, or a shared screenshot later).
-2. **Request.** The Shortcut sends `POST /connect` with a bearer token and `{ "query": "...", "note"?: "..." }`.
-3. **Resolve.** The server runs `claude -p` with the resolve prompt. Claude uses web search to find candidates and scores how confident it is in each.
-4. **Act.**
-   - If confidence is at or above the threshold and today's cap isn't used up, Claude uses Playwright MCP to open the profile and click Connect (adding a note if one was given).
-   - Otherwise it returns `needs_confirmation` with the top 3 candidates.
-5. **Respond.** The server returns `{ status, person: {name, title, company, linkedinUrl}, candidates? }`.
-6. **Save.** The Shortcut adds the contact with a note ("met at X, <date>") and shows the result.
+1. **Capture.** I tell the iOS Shortcut a query (name, company, context) by voice or text.
+2. **Save contact.** The Shortcut immediately saves an iPhone contact from the query, with the note "met at X, <date>".
+3. **Request.** The Shortcut sends `POST /v1/connect` with a bearer token and `{ "query": "...", "note"?: "..." }`. The server enqueues a **job** and replies `202 { jobId }` right away (ADR-0003).
+4. **Worker.** One job runs at a time, in order, from the SQLite queue (ADR-0005).
+5. **Resolve.** The worker runs `claude -p` with the resolve prompt. Claude uses web search and returns candidates, each with a filled-in **rubric**. The server computes **confidence** from the rubric with a pure function (ADR-0004).
+6. **Dedupe.** If the top candidate's LinkedIn URL is already in the met log, skip Act and report its last known status. A skipped job does not count against the cap.
+7. **Act.** If confidence ≥ `CONFIDENCE_THRESHOLD` (default 0.85) and today's cap isn't used up, wait a random 20–90 s, then Claude uses Playwright MCP to open the profile and click Connect. It adds a note only if one was given.
+   Otherwise the result is `needs_confirmation` with the top 3 candidates.
+8. **Notify.** The server sends the result to my phone with ntfy (ADR-0006). A `needs_confirmation` push has one action button per candidate.
+9. **Confirm.** Tapping a candidate opens the confirm Shortcut, which calls `POST /v1/connect/confirm { jobId, linkedinUrl }`. This skips Resolve but still goes through dedupe, the cap, the delay and the checkpoint check.
+
+## API
+- `POST /v1/connect`: `{ query, note? }` → `202 { jobId }`
+- `POST /v1/connect/confirm`: `{ jobId, linkedinUrl }` → `202 { jobId }`
+- `GET /v1/jobs/:id`: `{ status, person?, candidates? }` (for debugging and fallback)
+- `POST /v1/resume`: clears the checkpoint pause
+- `GET /healthz`: liveness check (no auth)
+- All `/v1` endpoints require `Authorization: Bearer $AUTH_TOKEN`. POSTs also require `Idempotency-Key: <uuid>`, and a repeated key returns the original jobId (ADR-0008).
+
+Architecture, quality targets and operations: see `architecture.md`.
 
 ## Statuses
-`connected` | `already_connected` | `pending` | `needs_confirmation` | `checkpoint` (LinkedIn verification hit) | `cap_reached` | `error`
+`queued` | `running` | `connected` | `already_connected` | `pending` | `needs_confirmation` | `checkpoint` | `cap_reached` | `paused` | `error`
+
+## Checkpoint handling
+On any checkpoint the worker stops, sets a `paused` flag in SQLite and sends an urgent push. New jobs are queued but don't run until I clear the checkpoint by hand and call `POST /v1/resume` (or run `reset.sh`). It never resumes on its own.
+
+## Failure handling
+- Claude rate limit or timeout: requeue at 15 min / 1 h / 4 h, then `error` and a push.
+- Claude auth expired, or the daily LinkedIn canary finds it logged out: pause, the same as a checkpoint.
+
+## Storage
+A single SQLite file (`node:sqlite`, no dependencies) holds the jobs, the met log, the daily cap counter, the paused flag, idempotency keys and per-job timings. It is backed up nightly, encrypted, off the VM (ADR-0009).
 
 ## Non-goals (v0)
-- Supporting more than one user per server
+- More than one user per server (others may **self-host** their own instance, see T8)
 - Platforms other than LinkedIn
 - An Android app
+- Auto-generated connection notes
+- Screenshot capture as input
 
 ## Constraints
-- Free: Oracle Cloud always-free VM, Claude Code signed in with Pro, Playwright with a persistent Chrome profile.
-- Safety rails: `DAILY_CAP` (default 5), a random 20–90 s delay before acting, stop on checkpoint.
-- The endpoint is protected by `AUTH_TOKEN` and served over HTTPS (Caddy or a Cloudflare tunnel).
+- Free: Oracle Cloud always-free VM, Claude Code signed in with the owner's own Pro account, Playwright with a persistent Chrome profile.
+- Safety rails: `DAILY_CAP` (default 5), a random 20–90 s delay before acting, stop and pause on checkpoint, a serial queue.
+- HTTPS via Caddy or a Cloudflare tunnel. Personal values (token, ntfy topic, threshold, cap) live in `.env`.
 
-## Open questions (grill these)
-- How should `CONFIDENCE_THRESHOLD` be set and tested deterministically?
-- Should the endpoint wait for Claude to finish (synchronous), or respond right away and push the result later (async)? The Shortcut times out after about 60 s.
-- Where is the log of people I've met stored (SQLite? JSONL)?
-- How do I confirm a `needs_confirmation` result? (A second Shortcut call with the chosen URL?)
+## Open questions
+None at the moment. The T2 spike may raise new ones (for example, the Playwright MCP selectors for Connect).
