@@ -31,6 +31,11 @@ export function createDemoRunner(stepMs = 4000): Runner {
       await pause();
       return { ok: true, value: { kind: "results", json: JSON.stringify({ candidates: [] }) } };
     },
+    async draftNote({ name }) {
+      await pause();
+      const first = name.split(" ")[0] ?? name;
+      return { ok: true, value: `Hi ${first}, great meeting you at the hackathon! Would love to stay in touch.` };
+    },
     async act() {
       await pause();
       return { ok: true, value: "connected" };

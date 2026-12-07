@@ -30,6 +30,7 @@ function setup(opts: { resolve?: RunnerResult<string>[]; act?: RunnerResult<ActO
       log.search++;
       return Promise.resolve(searches.shift() ?? { ok: true, value: { kind: "results", json: JSON.stringify({ candidates: [] }) } });
     },
+    draftNote: () => Promise.resolve({ ok: true as const, value: "Hi" }),
     act: () => {
       log.act++;
       return Promise.resolve(acts.shift() ?? { ok: true, value: "connected" });

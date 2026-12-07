@@ -69,6 +69,24 @@ export function parseSearchReply(text: string): SearchOutcome {
   return /^\W*CHECKPOINT\W*$/i.test(text.trim()) ? { kind: "checkpoint" } : { kind: "results", json };
 }
 
+/** LinkedIn caps invitation notes at 200 characters on free accounts. */
+export const NOTE_MAX = 200;
+
+const DRAFT_PROMPT = (query: string, name: string, title: string | null): string =>
+  `Write a LinkedIn connection note from me to ${name}${title ? ` (${title})` : ""}. Use only what my request says ` +
+  `about how we met; do not invent details. Friendly, first person, no hashtags or emojis, in the language of the request, ` +
+  `at most ${String(NOTE_MAX)} characters. Do not use any tools. Reply with the note text only.\n` +
+  `My request: ${query}`;
+
+/** Strips quotes Claude may wrap around the note and cuts it to NOTE_MAX at a word boundary. */
+export function cleanNote(text: string): string {
+  const t = text.trim().replace(/^["'“”]+|["'“”]+$/g, "").trim();
+  if (t.length <= NOTE_MAX) return t;
+  const cut = t.slice(0, NOTE_MAX);
+  const space = cut.lastIndexOf(" ");
+  return (space > NOTE_MAX / 2 ? cut.slice(0, space) : cut).trim();
+}
+
 const ACT_PROMPT = (url: string, note: string | null): string =>
   `Using the Playwright MCP browser, open ${url}. If the page shows a login wall, captcha, or security checkpoint, ` +
   `do not click anything and reply CHECKPOINT. If the profile shows a "1st" badge or has no Connect button because ` +
@@ -104,7 +122,7 @@ function runClaude(prompt: string, tools: string, timeoutMs: number): Promise<Ru
   return new Promise((resolve) => {
     execFile(
       claudeBin(),
-      ["-p", prompt, "--output-format", "json", "--model", claudeModel(), "--allowedTools", tools],
+      ["-p", prompt, "--output-format", "json", "--model", claudeModel(), ...(tools ? ["--allowedTools", tools] : [])],
       { env: claudeEnv(), timeout: timeoutMs, maxBuffer: 10 * 1024 * 1024, windowsHide: true },
       (err, stdout, stderr) => {
         if (err && "killed" in err && err.killed) { resolve({ ok: false, failure: "timeout" }); return; }
@@ -138,6 +156,12 @@ export function createClaudeRunner(timeoutMs = CLAUDE_TIMEOUT_MS): Runner {
       const res = await runClaude(SEARCH_PROMPT(job.query, job.note), ACT_TOOLS, timeoutMs);
       if (!res.ok) return res;
       return { ok: true, value: parseSearchReply(res.value) };
+    },
+    async draftNote({ query, name, title }) {
+      const res = await runClaude(DRAFT_PROMPT(query, name, title), "", 60_000);
+      if (!res.ok) return res;
+      const note = cleanNote(res.value);
+      return note ? { ok: true, value: note } : { ok: false, failure: "error" };
     },
     async act({ linkedinUrl, note }) {
       const res = await runClaude(ACT_PROMPT(linkedinUrl, note), ACT_TOOLS, timeoutMs);
