@@ -44,7 +44,7 @@ function setup(opts: { cap?: number; act?: ActOutcome } = {}) {
 }
 
 async function needsConfirmation(s: ReturnType<typeof setup>) {
-  const j = s.store.enqueue({ query: "Ada" });
+  const j = s.store.enqueue({ query: "Ada", note: "" });
   await s.worker.runUntilIdle();
   expect(s.store.getJob(j.id)?.status).toBe("needs_confirmation");
   return j.id;

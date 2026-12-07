@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { ScoredCandidate } from "../resolve/index.js";
 import { openStore, type Job } from "../store/store.js";
 import { createChannel } from "./channel.js";
 import { renderReply } from "./replies.js";
@@ -30,7 +31,7 @@ describe("channel", () => {
     await channel.handleMessage(msg(text));
     expect(store.getJob(1)?.query).toBe(text);
     expect(store.getJob(1)?.lang).toBe("en");
-    expect(sent.map((r) => r.text)).toEqual(["Queued (#1)."]);
+    expect(sent.map((r) => r.text)).toEqual(["On it! Looking for Jane Doe now. I'll be back in about a minute."]);
   });
 
   it("a pasted profile link skips search: job queued with that url", async () => {
@@ -66,11 +67,11 @@ describe("channel", () => {
   it("answers in French when the request is French", async () => {
     const { store, sent, channel } = setup();
     await channel.handleMessage(msg("connecte-moi avec Marie Curie, Shopify"));
-    expect(sent[0]?.text).toBe("En file d'attente (#1).");
+    expect(sent[0]?.text).toBe("C'est parti ! Je cherche Marie Curie. Je reviens dans environ une minute.");
     const job = store.getJob(1) as Job;
     store.setStatus(1, "connected", { linkedinUrl: "https://www.linkedin.com/in/marie" });
     await channel.report({ ...job, status: "connected", linkedinUrl: "https://www.linkedin.com/in/marie" });
-    expect(sent[1]?.text).toBe("Connecté : https://www.linkedin.com/in/marie");
+    expect(sent[1]?.text).toBe("C'est fait ! Invitation envoyée à Marie Curie : https://www.linkedin.com/in/marie");
   });
 
   it("explains usage for a bare greeting", async () => {
@@ -136,5 +137,77 @@ describe("channel", () => {
     store.enqueue({ query: "x" });
     await channel.sendWeeklySummary();
     expect(sent[0]?.text).toContain("Weekly summary");
+  });
+});
+
+describe("follow-up questions", () => {
+  const found: ScoredCandidate = { name: "Jane Doe", title: "Student at SAIT", linkedinUrl: "https://www.linkedin.com/in/jane/", confidence: 0.9,
+    rubric: { nameMatch: "exact", companyMatch: "match", titleContextMatch: "match", uniqueResult: true } };
+
+  async function asked(status: "needs_note" | "needs_confirmation") {
+    const s = setup();
+    await s.channel.handleMessage(msg("connect me with Jane Doe from SAIT"));
+    s.store.setStatus(1, "running");
+    s.store.setStatus(1, status, status === "needs_note" ? { linkedinUrl: found.linkedinUrl, candidates: [found] } : { candidates: [] });
+    await s.channel.report(s.store.getJob(1) as Job);
+    return s;
+  }
+
+  it("the ack reports how many requests are ahead", async () => {
+    const { sent, channel } = setup();
+    await channel.handleMessage(msg("connect me with Jane Doe from SAIT", "42", "1"));
+    await channel.handleMessage(msg("connect me with Kevin Tran from Shopify", "42", "2"));
+    expect(sent[1]?.text).toBe("On it! Looking for Kevin Tran now. 1 request ahead of yours, so give me about 3 min.");
+  });
+
+  it("asks for a note before connecting; a reply becomes the note and requeues the job", async () => {
+    const { store, sent, channel } = await asked("needs_note");
+    expect(sent.at(-1)?.text).toContain("Found Jane Doe (Student at SAIT)");
+    expect(sent.at(-1)?.buttons[0]?.data).toBe("nonote:1");
+    await channel.handleMessage(msg("Great meeting you at the hackathon!", "42", "2"));
+    expect(store.getJob(1)).toMatchObject({ status: "queued", note: "Great meeting you at the hackathon!" });
+    expect(sent.at(-1)?.text).toBe("Got it! Sending the invite with your note now.");
+  });
+
+  it("the Send without note button queues it with an empty note", async () => {
+    const { store, sent, channel } = await asked("needs_note");
+    await channel.handleTap({ chatId: "42", data: "nonote:1" });
+    expect(store.getJob(1)).toMatchObject({ status: "queued", note: "" });
+    expect(sent.at(-1)?.text).toBe("Sending the invite without a note now.");
+  });
+
+  it("asks for details when nobody is found; the reply is added to the query and searched again", async () => {
+    const { store, sent, channel } = await asked("needs_confirmation");
+    expect(sent.at(-1)?.text).toContain("I couldn't find Jane Doe yet");
+    await channel.handleMessage(msg("SAIT", "42", "2"));
+    expect(store.getJob(1)).toMatchObject({ status: "queued", query: "connect me with Jane Doe from SAIT\nMore details: SAIT" });
+    expect(sent.at(-1)?.text).toBe("Thanks! Searching for Jane Doe again with that. About a minute.");
+  });
+
+  it("a message that starts like a new request is not taken as an answer", async () => {
+    const { store, channel } = await asked("needs_note");
+    await channel.handleMessage(msg("Could you connect me with Kevin Tran from Shopify?", "42", "2"));
+    expect(store.getJob(1)?.status).toBe("needs_note");
+    expect(store.getJob(2)?.status).toBe("queued");
+  });
+});
+
+describe("review fixes", () => {
+  it("a note that mentions connecting is still taken as the note", async () => {
+    const s = setup();
+    await s.channel.handleMessage(msg("connect me with Jane Doe from SAIT"));
+    s.store.setStatus(1, "needs_note", { linkedinUrl: "https://www.linkedin.com/in/jane/" });
+    s.store.markPushed(1);
+    await s.channel.handleMessage(msg("Hi Jane, would love to connect after the meetup", "42", "2"));
+    expect(s.store.getJob(1)).toMatchObject({ status: "queued", note: "Hi Jane, would love to connect after the meetup" });
+    expect(s.store.getJob(2)).toBeUndefined();
+  });
+
+  it("a redelivered message reports the job's real state, not a new ack", async () => {
+    const s = setup();
+    await s.channel.handleMessage(msg("connect me with Jane Doe from SAIT"));
+    s.store.setStatus(1, "connected", { linkedinUrl: "https://www.linkedin.com/in/jane/" });
+    await s.channel.handleMessage(msg("connect me with Jane Doe from SAIT"));
+    expect(s.sent.at(-1)?.text).toContain("Invitation sent");
   });
 });

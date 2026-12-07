@@ -11,6 +11,7 @@ export type JobStatus =
   | "already_connected"
   | "pending"
   | "needs_confirmation"
+  | "needs_note"
   | "checkpoint"
   | "cap_reached"
   | "paused"
@@ -77,6 +78,17 @@ export interface Store {
   requeue(id: number, runAfter: Date): void;
   /** Re-queues a needs_confirmation job with a chosen linkedinUrl; the worker then skips Resolve. */
   confirm(id: number, linkedinUrl: string): void;
+  /** Queued or running jobs created before this one: how many requests are ahead of it. */
+  queuedAhead(id: number): number;
+  /**
+   * The job waiting on the owner's reply, if its question was sent in the last 30 min: a needs_note job,
+   * or a needs_confirmation job with no candidates (the bot asked for more details).
+   */
+  openQuestion(): Job | undefined;
+  /** Adds the owner's extra details to a no-candidates job and queues it for a fresh search. */
+  amendQuery(id: number, details: string): void;
+  /** Sets the invite note of a needs_note job ("" = send without a note) and queues it to connect. */
+  setNote(id: number, note: string): void;
   /** Stamps the time the result push was sent. */
   markPushed(id: number): void;
   capUsedToday(): number;
@@ -242,6 +254,33 @@ export function openStore(opts: OpenStoreOptions): Store {
       db.prepare(
         "UPDATE jobs SET status = 'queued', linkedin_url = ?, run_after = NULL WHERE id = ? AND status = 'needs_confirmation'",
       ).run(linkedinUrl, id);
+    },
+    queuedAhead(id) {
+      const row = db
+        .prepare("SELECT COUNT(*) AS n FROM jobs WHERE id < ? AND status IN ('queued', 'running')")
+        .get(id) as { n: number };
+      return row.n;
+    },
+    openQuestion() {
+      const since = new Date(now().getTime() - 30 * 60_000).toISOString();
+      const rows = db
+        .prepare(
+          "SELECT * FROM jobs WHERE status IN ('needs_note', 'needs_confirmation') AND pushed_at >= ? ORDER BY pushed_at DESC",
+        )
+        .all(since) as unknown as JobRow[];
+      return rows.map(toJob).find((j) => j.status === "needs_note" || (j.candidates ?? []).length === 0);
+    },
+    amendQuery(id, details) {
+      db.prepare(
+        `UPDATE jobs SET query = query || char(10) || 'More details: ' || ?, status = 'queued', run_after = NULL,
+           candidates = NULL, confidence = NULL WHERE id = ? AND status = 'needs_confirmation'`,
+      ).run(details, id);
+    },
+    setNote(id, note) {
+      db.prepare("UPDATE jobs SET note = ?, status = 'queued', run_after = NULL WHERE id = ? AND status = 'needs_note'").run(
+        note,
+        id,
+      );
     },
     markPushed(id) {
       db.prepare("UPDATE jobs SET pushed_at = ? WHERE id = ?").run(stamp(), id);

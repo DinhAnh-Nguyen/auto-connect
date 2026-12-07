@@ -1,4 +1,5 @@
 import type { Job } from "../store/store.js";
+import { guessName } from "./names.js";
 import type { Lang, Reply } from "./types.js";
 
 export interface Candidate {
@@ -17,14 +18,31 @@ export function parseCandidates(job: Job): Candidate[] {
   }));
 }
 
+/** Minutes until the answer: about 90 s per job, including the ones ahead in the queue. */
+const etaMinutes = (ahead: number): number => Math.ceil((ahead + 1) * 1.5);
+
 const T = {
   en: {
+    ack: (name: string | null, ahead: number) =>
+      `On it! Looking for ${name ?? "them"} now. ` +
+      (ahead === 0
+        ? "I'll be back in about a minute."
+        : `${String(ahead)} request${ahead === 1 ? "" : "s"} ahead of yours, so give me about ${String(etaMinutes(ahead))} min.`),
+    ackLink: "Got the profile link! Checking it now, about a minute.",
+    ackDetails: (name: string | null) => `Thanks! Searching for ${name ?? "them"} again with that. About a minute.`,
+    ackNote: (withNote: boolean) =>
+      withNote ? "Got it! Sending the invite with your note now." : "Sending the invite without a note now.",
+    askNote: (who: string, u: string) =>
+      `Found ${who}: ${u}\nWant to add a note to the invite? Reply with the note, or tap below.`,
+    noNote: "Send without note",
+    connectedTo: (who: string, u: string) => `Done! Invitation sent to ${who}: ${u}`,
     queued: (id: number) => `Queued (#${String(id)}).`,
     connected: (u: string) => `Connected: ${u}`,
     already: (u: string) => `Already connected: ${u}`,
     pending: (u: string) => `Invitation sent, waiting for them to accept: ${u}`,
     confirm: (q: string) => `Not sure who you mean by "${q}". Which one?`,
-    noCandidates: (id: number) => `I couldn't find a LinkedIn profile for request #${String(id)}. Send more details (company, school, city) or their LinkedIn profile link.`,
+    noCandidates: (name: string | null) =>
+      `I couldn't find ${name ?? "them"} yet. Which company or school are they at, or where did you meet? Just reply here and I'll search again. A LinkedIn profile link works too.`,
     checkpoint:
       "URGENT: LinkedIn showed a checkpoint or captcha. The queue is paused. Solve it in the browser, then resume.",
     cap: "Daily cap reached. This request will wait for tomorrow.",
@@ -32,12 +50,26 @@ const T = {
     error: (id: number) => `Something went wrong with request #${String(id)}.`,
   },
   fr: {
+    ack: (name: string | null, ahead: number) =>
+      `C'est parti ! Je cherche ${name ?? "cette personne"}. ` +
+      (ahead === 0
+        ? "Je reviens dans environ une minute."
+        : `${String(ahead)} demande${ahead === 1 ? "" : "s"} avant la vôtre, comptez environ ${String(etaMinutes(ahead))} min.`),
+    ackLink: "Lien reçu ! Je vérifie le profil, environ une minute.",
+    ackDetails: (name: string | null) => `Merci ! Je cherche ${name ?? "cette personne"} à nouveau. Environ une minute.`,
+    ackNote: (withNote: boolean) =>
+      withNote ? "Compris ! J'envoie l'invitation avec votre note." : "J'envoie l'invitation sans note.",
+    askNote: (who: string, u: string) =>
+      `Trouvé : ${who} : ${u}\nVoulez-vous ajouter une note à l'invitation ? Répondez avec la note, ou touchez le bouton.`,
+    noNote: "Envoyer sans note",
+    connectedTo: (who: string, u: string) => `C'est fait ! Invitation envoyée à ${who} : ${u}`,
     queued: (id: number) => `En file d'attente (#${String(id)}).`,
     connected: (u: string) => `Connecté : ${u}`,
     already: (u: string) => `Déjà connecté : ${u}`,
     pending: (u: string) => `Invitation envoyée, en attente de son acceptation : ${u}`,
     confirm: (q: string) => `Je ne suis pas sûr de qui vous parlez avec « ${q} ». Lequel ?`,
-    noCandidates: (id: number) => `Je n'ai pas trouvé de profil LinkedIn pour la demande n°${String(id)}. Envoyez plus de détails (entreprise, école, ville) ou le lien de son profil LinkedIn.`,
+    noCandidates: (name: string | null) =>
+      `Je n'ai pas encore trouvé ${name ?? "cette personne"}. Dans quelle entreprise ou école est-elle, ou où vous êtes-vous rencontrés ? Répondez ici et je cherche à nouveau. Un lien de profil LinkedIn marche aussi.`,
     checkpoint:
       "URGENT : LinkedIn a demandé une vérification ou un captcha. La file est en pause. Résolvez-le dans le navigateur, puis reprenez.",
     cap: "Limite quotidienne atteinte. Cette demande attendra demain.",
@@ -45,6 +77,30 @@ const T = {
     error: (id: number) => `Un problème est survenu avec la demande n°${String(id)}.`,
   },
 } as const;
+
+/** The first line of the request, without the "More details" a follow-up adds. */
+const firstAsk = (job: Job): string => job.query.split("\n")[0] ?? job.query;
+
+/** Who the job is about: the chosen candidate's name and headline, else a guess from the request. */
+function who(job: Job): string {
+  const c = job.candidates?.find((x) => x.linkedinUrl === job.linkedinUrl);
+  if (c) return c.title ? `${c.name} (${c.title})` : c.name;
+  return guessName(firstAsk(job)) ?? "them";
+}
+
+/** The instant reply to a new request: who we are looking for and when to expect an answer. */
+export function ackReply(job: Job, lang: Lang, ahead: number, viaLink: boolean): Reply {
+  const t = T[lang];
+  const text = viaLink ? t.ackLink : t.ack(guessName(job.query), ahead);
+  return { text, urgent: false, buttons: [] };
+}
+
+/** Reply after the owner answered a follow-up question. */
+export function followUpReply(job: Job, lang: Lang, kind: "details" | "note"): Reply {
+  const t = T[lang];
+  const text = kind === "details" ? t.ackDetails(guessName(firstAsk(job))) : t.ackNote(Boolean(job.note));
+  return { text, urgent: false, buttons: [] };
+}
 
 export function renderReply(job: Job, lang: Lang): Reply {
   const t = T[lang];
@@ -55,14 +111,14 @@ export function renderReply(job: Job, lang: Lang): Reply {
     case "running":
       return plain(t.queued(job.id));
     case "connected":
-      return plain(t.connected(url));
+      return plain(t.connectedTo(who(job), url));
     case "already_connected":
       return plain(t.already(url));
     case "pending":
       return plain(t.pending(url));
     case "needs_confirmation": {
       const cands = parseCandidates(job);
-      if (cands.length === 0) return plain(t.noCandidates(job.id));
+      if (cands.length === 0) return plain(t.noCandidates(guessName(firstAsk(job))));
       return {
         text: t.confirm(job.query),
         urgent: false,
@@ -72,6 +128,12 @@ export function renderReply(job: Job, lang: Lang): Reply {
         })),
       };
     }
+    case "needs_note":
+      return {
+        text: t.askNote(who(job), url),
+        urgent: false,
+        buttons: [{ label: t.noNote, data: `nonote:${String(job.id)}` }],
+      };
     case "checkpoint":
       return plain(t.checkpoint, true);
     case "cap_reached":

@@ -140,21 +140,24 @@ export function createWorker(deps: WorkerDeps): Worker {
       });
     }
 
-    return act(id, note, decision.top);
+    return act(id, note, decision.top, [decision.top]);
   };
 
   const act = async (
     id: number,
     note: string | null,
     top: Pick<ScoredCandidate, "linkedinUrl" | "confidence"> & { name: string | null },
+    found?: ScoredCandidate[],
   ): Promise<void> => {
     const patch = { confidence: top.confidence, linkedinUrl: top.linkedinUrl };
     const met = store.findMet(top.linkedinUrl);
     if (met) return finish(id, met.status, patch);
     if (store.capUsedToday() >= dailyCap) return finish(id, "cap_reached", patch);
+    // No note decided yet (null): ask the owner first. "" means they chose to send without one.
+    if (note === null) return finish(id, "needs_note", found ? { ...patch, candidates: found } : patch);
 
     await timed(id, "act_delay", delay);
-    const acted = await timed(id, "act", () => runner.act({ linkedinUrl: top.linkedinUrl, note }));
+    const acted = await timed(id, "act", () => runner.act({ linkedinUrl: top.linkedinUrl, note: note === "" ? null : note }));
     if (!acted.ok) return fail(id, acted.failure);
 
     const status = ACT_STATUS[acted.value];
