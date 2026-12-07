@@ -1,0 +1,185 @@
+import { describe, expect, it } from "vitest";
+import { formatStep, type CommandResult, type StepResult } from "./engine.js";
+import { parseSetupArgs, runSetup, SETUP_HELP, type SetupDeps } from "./setup-engine.js";
+
+const ok = (stdout = ""): CommandResult => ({ code: 0, stdout, stderr: "" });
+const EXAMPLE = "AUTH_TOKEN=change-me-long-random-string\nDAILY_CAP=5\nSEARCH_CAP=15\nTELEGRAM_BOT_TOKEN=\nTELEGRAM_OWNER_CHAT_ID=\n";
+
+interface Opts {
+  files?: Record<string, string>;
+  env?: Record<string, string | undefined>;
+  noBinaries?: boolean;
+  messageAfterPolls?: number;
+  loggedIn?: boolean;
+  loginSucceeds?: boolean;
+  answers?: string[];
+}
+
+function fake(o: Opts = {}) {
+  const s = {
+    files: { ".env.example": EXAMPLE, ...o.files } as Record<string, string>,
+    http: [] as string[],
+    sent: [] as string[],
+    emitted: [] as string[],
+    polls: 0,
+    loginCalls: 0,
+    asked: 0,
+    loggedIn: o.loggedIn ?? false,
+    clock: 0,
+  };
+  const deps: SetupDeps = {
+    env: o.env ?? {},
+    run: (cmd, args) => {
+      if (o.noBinaries) return Promise.reject(new Error("ENOENT"));
+      if (cmd === "node") return Promise.resolve(ok("v22.3.0"));
+      if (cmd === "git") return Promise.resolve(ok("git version 2.45"));
+      return Promise.resolve(args[0] === "--version" ? ok("2.1.0") : ok("pong"));
+    },
+    http: (url, init) => {
+      s.http.push(url);
+      if (url.includes("/healthz")) return Promise.reject(new Error("ECONNREFUSED"));
+      if (url.includes("/getMe")) return Promise.resolve({ ok: url.includes("good:token") });
+      if (url.includes("/getUpdates")) {
+        s.polls++;
+        const ready = s.polls > (o.messageAfterPolls ?? 1);
+        const result = ready
+          ? [
+              { update_id: 7, message: { chat: { id: 555, type: "group" } } },
+              { update_id: 8, message: { chat: { id: 42, type: "private" } } },
+            ]
+          : [];
+        return Promise.resolve({ ok: true, json: { ok: true, result } });
+      }
+      if (url.includes("/sendMessage")) s.sent.push(init?.body ?? "");
+      return Promise.resolve({ ok: true });
+    },
+    linkedinProbe: () => Promise.resolve(s.loggedIn ? "logged_in" : "logged_out"),
+    now: () => new Date(Date.UTC(2026, 0, 1) + s.clock),
+    fs: {
+      read: (p) => Promise.resolve(s.files[p] ?? null),
+      write: (p, c) => {
+        s.files[p] = c;
+        return Promise.resolve();
+      },
+    },
+    ask: () => Promise.resolve(o.answers?.[s.asked++] ?? ""),
+    sleep: (ms) => {
+      s.clock += ms;
+      return Promise.resolve();
+    },
+    randomToken: () => "random-token-abc",
+    linkedinLogin: () => {
+      s.loginCalls++;
+      if (o.loginSucceeds !== false) s.loggedIn = true;
+      return Promise.resolve(o.loginSucceeds !== false ? "logged_in" : "logged_out");
+    },
+  };
+  const run = (args: Partial<Parameters<typeof runSetup>[1]> = {}) =>
+    runSetup(deps, { telegramToken: "good:token", yes: true, emit: (r) => s.emitted.push(formatStep(r)), ...args });
+  return { s, deps, run };
+}
+
+const lines = (r: StepResult[]): string[] => r.map(formatStep);
+const find = (out: string[], step: string): string => out.find((l) => l.includes(` ${step}`)) ?? "";
+
+describe("setup", () => {
+  it("takes a fresh install to ready: saves chat id, writes .env with safe defaults and a random token", async () => {
+    const f = fake();
+    const out = lines(await f.run());
+    expect(out.filter((l) => !l.startsWith("OK "))).toEqual([]);
+    expect(f.s.emitted).toContain("NEED_HUMAN telegram-message: Send any message to your bot in Telegram now (open the bot and type hi). Waiting for it.");
+    const env = f.s.files[".env"] ?? "";
+    expect(env).toContain("TELEGRAM_OWNER_CHAT_ID=42");
+    expect(env).toContain("TELEGRAM_BOT_TOKEN=good:token");
+    expect(env).toContain("AUTH_TOKEN=random-token-abc");
+    expect(env).not.toContain("change-me");
+    expect(env).toContain("DAILY_CAP=5");
+    expect(env).toContain("SEARCH_CAP=15");
+    expect(f.s.sent.some((b) => b.includes("✅ auto-connect is ready"))).toBe(true);
+    expect(out[out.length - 1]).toBe("OK ready");
+  });
+
+  it("fails with a fix when a tool is missing, and writes nothing", async () => {
+    const f = fake({ noBinaries: true });
+    const out = lines(await f.run());
+    expect(find(out, "node")).toMatch(/^FAIL node: /);
+    expect(f.s.files[".env"]).toBeUndefined();
+    expect(f.s.http).toEqual([]);
+  });
+
+  it("fails when an API billing variable is set", async () => {
+    const out = lines(await fake({ env: { ANTHROPIC_API_KEY: "sk-x" } }).run());
+    expect(find(out, "billing-env")).toMatch(/^FAIL billing-env: .*ANTHROPIC_API_KEY/);
+  });
+
+  it("fails with a fix on a bad Telegram token and does not wait for a message", async () => {
+    const f = fake();
+    const out = lines(await f.run({ telegramToken: "bad" }));
+    expect(find(out, "telegram-token")).toMatch(/^FAIL telegram-token: .*BotFather/);
+    expect(f.s.polls).toBe(0);
+    expect(f.s.files[".env"]).toBeUndefined();
+  });
+
+  it("with no token and --yes, asks the human to create a bot; without --yes it asks the question", async () => {
+    const a = fake();
+    expect(find(lines(await a.run({ telegramToken: undefined })), "telegram-token")).toMatch(/^NEED_HUMAN telegram-token: .*--telegram-token/);
+    const b = fake({ answers: ["good:token"] });
+    const out = lines(await b.run({ telegramToken: undefined, yes: false }));
+    expect(b.s.asked).toBe(1);
+    expect(find(out, "telegram-token")).toBe("OK telegram-token");
+  });
+
+  it("stays NEED_HUMAN when no private message arrives before the timeout", async () => {
+    const f = fake({ messageAfterPolls: 1_000_000 });
+    const out = lines(await f.run());
+    expect(find(out, "telegram-message")).toMatch(/^NEED_HUMAN telegram-message: .*run setup again/);
+    expect(f.s.loginCalls).toBe(0);
+  });
+
+  it("opens the LinkedIn login window when logged out, with a clear instruction", async () => {
+    const f = fake();
+    await f.run();
+    expect(f.s.loginCalls).toBe(1);
+    expect(f.s.emitted.find((l) => l.startsWith("NEED_HUMAN linkedin-login"))).toMatch(/2FA|verification/i);
+  });
+
+  it("gives an instruction when the login times out or needs an unusual-login check", async () => {
+    const f = fake({ loginSucceeds: false });
+    const out = lines(await f.run());
+    expect(find(out, "linkedin-login")).toMatch(/^NEED_HUMAN linkedin-login: .*run setup again/);
+    expect(f.s.sent).toEqual([]);
+  });
+
+  it("is safe to re-run: done steps are skipped and the token is kept", async () => {
+    const f = fake();
+    await f.run();
+    const polls = f.s.polls;
+    const logins = f.s.loginCalls;
+    const envBefore = f.s.files[".env"];
+    f.deps.randomToken = () => "different";
+    const out = lines(await f.run());
+    expect(out.filter((l) => !l.startsWith("OK "))).toEqual([]);
+    expect(f.s.polls).toBe(polls);
+    expect(f.s.loginCalls).toBe(logins);
+    expect(f.s.files[".env"]).toBe(envBefore);
+  });
+
+  it("never talks to LinkedIn over HTTP", async () => {
+    const f = fake();
+    await f.run();
+    expect(f.s.http.some((u) => u.includes("linkedin"))).toBe(false);
+  });
+});
+
+describe("setup flags", () => {
+  it("parses --telegram-token, --yes and --help", () => {
+    expect(parseSetupArgs(["--telegram-token", "1:a", "--yes"])).toMatchObject({ telegramToken: "1:a", yes: true, help: false });
+    expect(parseSetupArgs(["--help"]).help).toBe(true);
+  });
+  it("--autostart is accepted for a later ticket and does not break parsing", () => {
+    expect(parseSetupArgs(["--autostart", "yes"]).autostart).toBe("yes");
+  });
+  it("help mentions the agent instruction", () => {
+    expect(SETUP_HELP).toContain("Set up auto-connect for me.");
+  });
+});
