@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { claudeBin, classifyFailure, parseSearchReply, failureFromOutput, parseActReply } from "./claude.js";
+import { claudeBin, claudeModel, classifyFailure, parseSearchReply, failureFromOutput, parseActReply } from "./claude.js";
 
 describe("parseActReply", () => {
   it.each([
@@ -44,5 +44,12 @@ describe("parseSearchReply", () => {
   });
   it("a bare CHECKPOINT reply is a checkpoint", () => {
     expect(parseSearchReply(" CHECKPOINT. ").kind).toBe("checkpoint");
+  });
+});
+
+describe("claudeModel", () => {
+  it("defaults to sonnet and honours CLAUDE_MODEL", () => {
+    expect(claudeModel({})).toBe("sonnet");
+    expect(claudeModel({ CLAUDE_MODEL: " haiku " })).toBe("haiku");
   });
 });

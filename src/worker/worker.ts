@@ -1,4 +1,4 @@
-import type { ScoredCandidate } from "../resolve/index.js";
+import type { Candidate, ScoredCandidate } from "../resolve/index.js";
 import { decide, parseResolveOutput } from "../resolve/index.js";
 import type { ActOutcome, Reporter, Runner, RunnerFailure } from "../runner/types.js";
 import type { Job, JobStatus, Store } from "../store/store.js";
@@ -10,11 +10,11 @@ export interface WorkerDeps {
   store: Store;
   runner: Runner;
   reporter: Reporter;
-  /** Waits the random pre-Act delay (20-90 s in prod, instant in tests). */
+  /** Waits the random pre-Act delay (5-15 s in prod, instant in tests). */
   delay: () => Promise<void>;
   threshold: number;
   dailyCap: number;
-  /** Max LinkedIn people searches per day when web search is not confident (ADR-0012). 0 or unset turns it off. */
+  /** Max LinkedIn people searches per day, run alongside web Resolve (ADR-0012, ADR-0013). 0 or unset turns it off. */
   searchCap?: number;
   now?: () => Date;
 }
@@ -26,9 +26,9 @@ export interface Worker {
   runUntilIdle(): Promise<void>;
 }
 
-/** Random 20-90 s delay for production. */
+/** Random 5-15 s delay for production, before every browser step (ADR-0013). */
 export function humanDelay(): Promise<void> {
-  const ms = 20_000 + Math.random() * 70_000;
+  const ms = 5_000 + Math.random() * 10_000;
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
@@ -79,40 +79,45 @@ export function createWorker(deps: WorkerDeps): Worker {
       const name = job.candidates?.find((c) => c.linkedinUrl === job.linkedinUrl)?.name;
       return act(id, note, { linkedinUrl: job.linkedinUrl, name: name ?? null, confidence: job.confidence ?? 1 });
     }
-    const resolved = await runner.resolve({ query, note });
-    if (!resolved.ok) return fail(id, resolved.failure);
+    // Web Resolve and the capped LinkedIn search run at the same time, to keep a request near 90 s (ADR-0013).
+    const searching = store.searchesToday() < searchCap;
+    if (searching) store.recordSearch(id);
+    const [resolved, searched] = await Promise.all([
+      runner.resolve({ query, note }),
+      searching ? delay().then(() => runner.searchLinkedIn({ query, note })) : Promise.resolve(null),
+    ]);
 
-    let candidates;
-    try {
-      candidates = parseResolveOutput(resolved.value).candidates;
-    } catch {
-      return finish(id, "error");
+    if (searched?.ok && searched.value.kind === "checkpoint") {
+      store.pause("linkedin checkpoint");
+      return finish(id, "checkpoint");
     }
-    let decision = decide(candidates, threshold);
-
-    // Web search was not confident: one read-only LinkedIn people search, within the search cap (ADR-0012).
-    if (decision.status !== "connect" && store.searchesToday() < searchCap) {
-      store.recordSearch(id);
-      await delay();
-      const searched = await runner.searchLinkedIn({ query, note });
-      // Auth and rate limits stop the job like Resolve does; a timeout or unknown error keeps the web answer.
-      if (!searched.ok && (searched.failure === "auth_expired" || searched.failure === "rate_limit")) {
-        return fail(id, searched.failure);
-      }
-      if (searched.ok && searched.value.kind === "checkpoint") {
-        store.pause("linkedin checkpoint");
-        return finish(id, "checkpoint");
-      }
-      if (searched.ok && searched.value.kind === "results") {
-        try {
-          const found = parseResolveOutput(searched.value.json).candidates;
-          const seen = new Set(found.map((c) => c.linkedinUrl));
-          decision = decide([...found, ...candidates.filter((c) => !seen.has(c.linkedinUrl))], threshold);
-        } catch {
-          // Unreadable search output: keep the web-search decision.
-        }
+    // Auth and rate limits stop the job; a search timeout or unknown error keeps the web answer.
+    if (searched && !searched.ok && (searched.failure === "auth_expired" || searched.failure === "rate_limit")) {
+      return fail(id, searched.failure);
+    }
+    let found: Candidate[] | null = null;
+    if (searched?.ok && searched.value.kind === "results") {
+      try {
+        found = parseResolveOutput(searched.value.json).candidates;
+      } catch {
+        // Unreadable search output: use the web answer only.
       }
     }
+
+    let web: Candidate[] = [];
+    if (!resolved.ok) {
+      // A failed web Resolve is fine when the LinkedIn search found someone; otherwise it fails the job as before.
+      if (!found?.length || resolved.failure === "auth_expired") return fail(id, resolved.failure);
+    } else {
+      try {
+        web = parseResolveOutput(resolved.value).candidates;
+      } catch {
+        if (!found?.length) return finish(id, "error");
+      }
+    }
+    const seen = new Set((found ?? []).map((c) => c.linkedinUrl));
+    const decision = decide([...(found ?? []), ...web.filter((c) => !seen.has(c.linkedinUrl))], threshold);
+
     // No match is an answer, not a failure: report it as needs_confirmation with no candidates.
     if (decision.status === "error") return finish(id, "needs_confirmation", { candidates: [] });
     if (decision.status === "needs_confirmation") {
