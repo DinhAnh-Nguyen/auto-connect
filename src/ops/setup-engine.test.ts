@@ -26,10 +26,19 @@ function fake(o: Opts = {}) {
     asked: 0,
     loggedIn: o.loggedIn ?? false,
     clock: 0,
+    botUp: false,
+    registered: false,
+    cmds: [] as string[],
   };
   const deps: SetupDeps = {
     env: o.env ?? {},
     run: (cmd, args) => {
+      s.cmds.push(`${cmd} ${args.join(" ")}`);
+      if (cmd === "schtasks") {
+        if (args[0] === "/Create") s.registered = true;
+        if (args[0] === "/Run") s.botUp = true;
+        return Promise.resolve({ code: args[0] === "/Query" && !s.registered ? 1 : 0, stdout: "", stderr: "" });
+      }
       if (o.noBinaries) return Promise.reject(new Error("ENOENT"));
       if (cmd === "node") return Promise.resolve(ok("v22.3.0"));
       if (cmd === "git") return Promise.resolve(ok("git version 2.45"));
@@ -37,7 +46,7 @@ function fake(o: Opts = {}) {
     },
     http: (url, init) => {
       s.http.push(url);
-      if (url.includes("/healthz")) return Promise.reject(new Error("ECONNREFUSED"));
+      if (url.includes("/healthz")) return s.botUp ? Promise.resolve({ ok: true }) : Promise.reject(new Error("ECONNREFUSED"));
       if (url.includes("/getMe")) return Promise.resolve({ ok: url.includes("good:token") });
       if (url.includes("/getUpdates")) {
         s.polls++;
@@ -61,6 +70,17 @@ function fake(o: Opts = {}) {
         s.files[p] = c;
         return Promise.resolve();
       },
+      remove: (p) => {
+        Reflect.deleteProperty(s.files, p);
+        return Promise.resolve();
+      },
+    },
+    platform: "win32",
+    repoDir: "C:/repo",
+    homeDir: "C:/Users/me",
+    spawnDetached: () => {
+      s.botUp = true;
+      return Promise.resolve(99);
     },
     ask: () => Promise.resolve(o.answers?.[s.asked++] ?? ""),
     sleep: (ms) => {
@@ -164,6 +184,31 @@ describe("setup", () => {
     expect(f.s.files[".env"]).toBe(envBefore);
   });
 
+  it("registers auto-start and starts the bot by default, then healthz passes in the final doctor", async () => {
+    const { s, run } = fake({ loggedIn: true });
+    const out = lines(await run());
+    expect(out).toContain("OK autostart");
+    expect(out).toContain("OK start");
+    expect(out).toContain("OK healthz");
+    expect(s.cmds.filter((c) => c.startsWith("schtasks /Create"))).toHaveLength(1);
+  });
+
+  it("with --autostart no it registers nothing, starts nothing and skips healthz", async () => {
+    const { s, run } = fake({ loggedIn: true });
+    const out = lines(await run({ autostart: "no" }));
+    expect(out.at(-1)).toBe("OK ready");
+    expect(out.some((l) => /autostart|start|healthz/.test(l.split(":")[0] ?? ""))).toBe(false);
+    expect(s.cmds.some((c) => c.startsWith("schtasks"))).toBe(false);
+    expect(s.botUp).toBe(false);
+  });
+
+  it("re-running setup registers auto-start only once", async () => {
+    const { s, run } = fake({ loggedIn: true });
+    await run();
+    await run();
+    expect(s.cmds.filter((c) => c.startsWith("schtasks /Create"))).toHaveLength(1);
+  });
+
   it("never talks to LinkedIn over HTTP", async () => {
     const f = fake();
     await f.run();
@@ -176,7 +221,7 @@ describe("setup flags", () => {
     expect(parseSetupArgs(["--telegram-token", "1:a", "--yes"])).toMatchObject({ telegramToken: "1:a", yes: true, help: false });
     expect(parseSetupArgs(["--help"]).help).toBe(true);
   });
-  it("--autostart is accepted for a later ticket and does not break parsing", () => {
+  it("--autostart parses yes and no", () => {
     expect(parseSetupArgs(["--autostart", "yes"]).autostart).toBe("yes");
   });
   it("help mentions the agent instruction", () => {
