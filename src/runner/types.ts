@@ -1,0 +1,22 @@
+import type { Job } from "../store/store.js";
+
+/** Transient or fatal ways a `claude -p` call can fail. */
+export type RunnerFailure = "timeout" | "rate_limit" | "auth_expired";
+
+export type RunnerResult<T> = { ok: true; value: T } | { ok: false; failure: RunnerFailure };
+
+/** What Act saw on the profile page. */
+export type ActOutcome = "connected" | "pending" | "already_connected" | "checkpoint";
+
+/** Wraps `claude -p`. Tests use a fake. */
+export interface Runner {
+  /** Returns the raw resolve JSON (parsed by parseResolveOutput). */
+  resolve(job: Pick<Job, "query" | "note">): Promise<RunnerResult<string>>;
+  /** Opens the profile with Playwright MCP and clicks Connect, adding the note only if given. */
+  act(input: { linkedinUrl: string; note: string | null }): Promise<RunnerResult<ActOutcome>>;
+}
+
+/** Called with the job in its final status for this run; the Telegram channel (#7) implements it. */
+export interface Reporter {
+  notify(job: Job): Promise<void>;
+}
