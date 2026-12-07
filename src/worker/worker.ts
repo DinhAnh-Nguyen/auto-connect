@@ -39,6 +39,16 @@ const ACT_STATUS: Record<ActOutcome, JobStatus> = {
   checkpoint: "checkpoint",
 };
 
+/** Times one step and logs `job <id> <step> <seconds>s`, so slow steps show up in the log. */
+export async function timed<T>(id: number, step: string, work: () => Promise<T>, log: (line: string) => void = console.log): Promise<T> {
+  const start = Date.now();
+  try {
+    return await work();
+  } finally {
+    log(`job ${String(id)} ${step} ${((Date.now() - start) / 1000).toFixed(1)}s`);
+  }
+}
+
 export function createWorker(deps: WorkerDeps): Worker {
   const { store, runner, reporter, delay, threshold, dailyCap } = deps;
   const searchCap = deps.searchCap ?? 0;
@@ -48,7 +58,7 @@ export function createWorker(deps: WorkerDeps): Worker {
     store.setStatus(id, status, patch);
     const job = store.getJob(id);
     if (!job) return;
-    await reporter.notify(job);
+    await timed(id, "notify", () => reporter.notify(job));
     store.markPushed(id);
   };
 
@@ -83,8 +93,10 @@ export function createWorker(deps: WorkerDeps): Worker {
     const searching = store.searchesToday() < searchCap;
     if (searching) store.recordSearch(id);
     const [resolved, searched] = await Promise.all([
-      runner.resolve({ query, note }),
-      searching ? delay().then(() => runner.searchLinkedIn({ query, note })) : Promise.resolve(null),
+      timed(id, "resolve", () => runner.resolve({ query, note })),
+      searching
+        ? timed(id, "search_delay", delay).then(() => timed(id, "search", () => runner.searchLinkedIn({ query, note })))
+        : Promise.resolve(null),
     ]);
 
     if (searched?.ok && searched.value.kind === "checkpoint") {
@@ -141,8 +153,8 @@ export function createWorker(deps: WorkerDeps): Worker {
     if (met) return finish(id, met.status, patch);
     if (store.capUsedToday() >= dailyCap) return finish(id, "cap_reached", patch);
 
-    await delay();
-    const acted = await runner.act({ linkedinUrl: top.linkedinUrl, note });
+    await timed(id, "act_delay", delay);
+    const acted = await timed(id, "act", () => runner.act({ linkedinUrl: top.linkedinUrl, note }));
     if (!acted.ok) return fail(id, acted.failure);
 
     const status = ACT_STATUS[acted.value];
@@ -157,7 +169,7 @@ export function createWorker(deps: WorkerDeps): Worker {
   const runOnce = async (): Promise<boolean> => {
     const job = store.nextJob();
     if (!job) return false;
-    await runJob(job);
+    await timed(job.id, `total (queued ${((now().getTime() - Date.parse(job.createdAt)) / 1000).toFixed(1)}s before start)`, () => runJob(job));
     return true;
   };
 
