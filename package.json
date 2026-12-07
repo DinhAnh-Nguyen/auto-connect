@@ -6,6 +6,8 @@
   },
   "scripts": {
     "start": "tsx --env-file-if-exists=.env src/main.ts",
+    "doctor": "tsx --env-file-if-exists=.env src/ops/doctor.ts",
+    "status": "tsx --env-file-if-exists=.env src/ops/status.ts",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "test": "vitest run",
