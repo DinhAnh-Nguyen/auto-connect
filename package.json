@@ -1,0 +1,39 @@
+{
+  "name": "auto-connect",
+  "version": "0.0.0",
+  "directories": {
+    "doc": "docs"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "test": "vitest run",
+    "check": "npm run typecheck && npm run lint && npm test",
+    "prepare": "simple-git-hooks"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/DinhAnh-Nguyen/auto-connect.git"
+  },
+  "type": "module",
+  "bugs": {
+    "url": "https://github.com/DinhAnh-Nguyen/auto-connect/issues"
+  },
+  "homepage": "https://github.com/DinhAnh-Nguyen/auto-connect#readme",
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^22.20.7",
+    "eslint": "^10.16.0",
+    "simple-git-hooks": "^2.14.0",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.74.0",
+    "vitest": "^5.1.2"
+  },
+  "private": true,
+  "engines": {
+    "node": ">=22"
+  },
+  "simple-git-hooks": {
+    "pre-commit": "npm run check"
+  }
+}

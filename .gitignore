@@ -4,3 +4,8 @@ dist/
 .browser-profile/
 data/
 *.log
+*.db
+*.db-*
+.env.*
+!.env.example
+coverage/

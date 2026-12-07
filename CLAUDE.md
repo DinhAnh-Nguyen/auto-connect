@@ -2,23 +2,16 @@
 
 Personal fun project. Read `docs/spec.md`, `docs/glossary.md` and `docs/adr/` before working.
 
-## Workflow (always)
-- **Grill first:** before building anything non-trivial, ask clarifying questions and wait for answers.
-- **Spec → tickets:** work one ticket from `docs/tickets/` at a time. Keep each task small (about 150k tokens of context max).
-- **Glossary + ADRs:** use the terms in `docs/glossary.md`. When a decision is made, write a short ADR in `docs/adr/NNNN-title.md`.
-- **Prefer automated checks over judgment:** strict TypeScript, tests (vitest), lint (eslint), and CI on every push.
-- **Review:** check the work against the spec and these standards. Call out **one-way doors** (hard to reverse) separately from two-way doors.
-- **Retro:** finish each ticket with a short retro. Turn any lesson into a standard in this file or an automated check.
-- **Effort:** default to medium.
+## Workflow
+- **Tickets:** T1–T9 live in `docs/tickets/README.md` until `/to-tickets` moves them to GitHub Issues; then the issues are the source of truth. One ticket per PR.
+- **Decisions:** write a short ADR in `docs/adr/NNNN-title.md`, marked one-way or two-way door.
+- **Retro:** finish each ticket with a short retro; turn each lesson into an automated check, or a line here only if no check can express it.
 
 ## Standards
-- TypeScript strict, Node 22+, ESM. No `any`.
-- Keep anything specific to one person in `.env`; nothing personal goes in code. Never commit `.env`, browser profiles or logs.
+TypeScript strictness, ESM, Node 22+ and the `any` ban are enforced by `tsconfig.json`, `eslint.config.js` and the pre-commit hook (`npm run check`). Rules no tool checks:
+- Personal values live only in `.env`; commit only `.env.example`.
 - LinkedIn safety rails are non-negotiable: daily cap, random delays, stop on any checkpoint or captcha.
-- Claude only connects automatically when it's confident about the match. Otherwise it returns `needs_confirmation`.
-
-## Commands
-- `npm run check`: typecheck, lint and test (must pass before every commit)
+- Claude connects automatically only when confident about the match; otherwise it returns `needs_confirmation`.
 
 ## Agent skills
 
