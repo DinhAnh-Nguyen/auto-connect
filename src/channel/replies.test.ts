@@ -13,6 +13,7 @@ const job = (status: JobStatus, extra: Partial<Job> = {}): Job => ({
   createdAt: "2026-01-01T00:00:00.000Z",
   startedAt: null,
   pushedAt: null,
+  attempts: 0,
   ...extra,
 });
 
