@@ -8,6 +8,7 @@ import { createTelegramAdapter } from "./channel/telegram.js";
 import { loadConfig } from "./config.js";
 import { confirmJob } from "./jobs/confirm.js";
 import { createClaudeRunner } from "./runner/claude.js";
+import { createDemoRunner } from "./runner/demo.js";
 import { openStore } from "./store/store.js";
 import { createWorker, humanDelay } from "./worker/worker.js";
 
@@ -15,6 +16,12 @@ const WEEK_MS = 7 * 24 * 60 * 60_000;
 
 function main(): void {
   const cfg = loadConfig(process.env);
+  // DEMO_MODE=1: fake runner and a separate demo database, for recording a demo. Nothing reaches LinkedIn.
+  const demo = process.env.DEMO_MODE === "1";
+  if (demo) {
+    cfg.dbPath = "data/demo.db";
+    console.log("DEMO_MODE: fake runner, data/demo.db, no Claude, no browser, no LinkedIn");
+  }
   if (cfg.dbPath !== ":memory:") mkdirSync(dirname(cfg.dbPath), { recursive: true });
   const store = openStore({ path: cfg.dbPath, timeZone: cfg.timeZone });
   const abort = new AbortController();
@@ -35,9 +42,9 @@ function main(): void {
 
   const worker = createWorker({
     store,
-    runner: createClaudeRunner(),
+    runner: demo ? createDemoRunner() : createClaudeRunner(),
     reporter: { notify: (job) => channel.report(job) },
-    delay: humanDelay,
+    delay: demo ? () => new Promise((r) => setTimeout(r, 1500)) : humanDelay,
     threshold: cfg.threshold,
     dailyCap: cfg.dailyCap,
     searchCap: cfg.searchCap,

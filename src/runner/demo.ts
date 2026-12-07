@@ -1,0 +1,39 @@
+import { guessName } from "../channel/names.js";
+import type { Runner } from "./types.js";
+
+/**
+ * DEMO_MODE runner for recording a demo: never starts Claude or a browser and never touches LinkedIn.
+ * It returns one made-up, confident candidate per request, using an example.com profile URL so no real
+ * person is shown, and pauses a few seconds per step so the chat looks realistic.
+ */
+export function createDemoRunner(stepMs = 4000): Runner {
+  const pause = (): Promise<void> => new Promise((r) => setTimeout(r, stepMs));
+  return {
+    async resolve({ query }) {
+      await pause();
+      const name = guessName(query.split("\n")[0] ?? query) ?? "Jane Doe";
+      const slug = name.toLowerCase().normalize("NFD").replace(/[^a-z]+/g, "-").replace(/^-|-$/g, "");
+      return {
+        ok: true,
+        value: JSON.stringify({
+          candidates: [
+            {
+              name,
+              title: "Software Developer",
+              linkedinUrl: `https://example.com/in/${slug || "jane-doe"}`,
+              rubric: { nameMatch: "exact", companyMatch: "match", titleContextMatch: "match", uniqueResult: true },
+            },
+          ],
+        }),
+      };
+    },
+    async searchLinkedIn() {
+      await pause();
+      return { ok: true, value: { kind: "results", json: JSON.stringify({ candidates: [] }) } };
+    },
+    async act() {
+      await pause();
+      return { ok: true, value: "connected" };
+    },
+  };
+}
