@@ -61,8 +61,8 @@ function main(): void {
   });
 
   const server = createServer(createApiHandler({ store, authToken: cfg.authToken }));
-  server.listen(cfg.port, () => {
-    console.log(`auto-connect listening on :${String(cfg.port)}`);
+  server.listen(cfg.port, cfg.host, () => {
+    console.log(`auto-connect listening on ${cfg.host}:${String(cfg.port)}`);
   });
 
   let working = false;

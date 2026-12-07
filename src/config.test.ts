@@ -11,4 +11,9 @@ describe("loadConfig", () => {
     expect(() => loadConfig({})).toThrow(/AUTH_TOKEN/);
     expect(() => loadConfig({ AUTH_TOKEN: "short" })).toThrow(/AUTH_TOKEN/);
   });
+
+  it("binds to the laptop only by default; HOST opens it on purpose", () => {
+    expect(loadConfig({ AUTH_TOKEN: "x".repeat(20) }).host).toBe("127.0.0.1");
+    expect(loadConfig({ AUTH_TOKEN: "x".repeat(20), HOST: "0.0.0.0" }).host).toBe("0.0.0.0");
+  });
 });
