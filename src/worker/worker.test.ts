@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ActOutcome, Reporter, Runner, RunnerResult, SearchOutcome } from "../runner/types.js";
 import { openStore, type Job } from "../store/store.js";
-import { createWorker } from "./worker.js";
+import { createWorker, timed } from "./worker.js";
 
 const URL_A = "https://www.linkedin.com/in/ada";
 const cand = (url: string, strong: boolean) => ({
@@ -248,5 +248,16 @@ describe("LinkedIn search alongside Resolve (ADR-0012, ADR-0013)", () => {
     const job = store.enqueue({ query: "Jane" });
     await worker.runUntilIdle();
     expect(store.getJob(job.id)?.status).toBe("needs_confirmation");
+  });
+});
+
+describe("timed", () => {
+  it("logs the step and its duration, even when the step throws", async () => {
+    const lines: string[] = [];
+    expect(await timed(7, "resolve", () => Promise.resolve(1), (l) => lines.push(l))).toBe(1);
+    await expect(timed(7, "act", () => Promise.reject(new Error("x")), (l) => lines.push(l))).rejects.toThrow("x");
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toMatch(/^job 7 resolve \d+\.\ds$/);
+    expect(lines[1]).toMatch(/^job 7 act \d+\.\ds$/);
   });
 });
