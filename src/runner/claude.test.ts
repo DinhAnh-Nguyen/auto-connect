@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { claudeBin, claudeEnv, claudeModel, classifyFailure, parseSearchReply, failureFromOutput, parseActReply } from "./claude.js";
+import { claudeBin, claudeEnv, claudeModel, cleanNote, NOTE_MAX, classifyFailure, parseSearchReply, failureFromOutput, parseActReply } from "./claude.js";
 
 describe("parseActReply", () => {
   it.each([
@@ -58,5 +58,16 @@ describe("claudeEnv", () => {
   it("drops API billing vars so claude -p uses the Pro login", () => {
     const env = claudeEnv({ ANTHROPIC_API_KEY: "k", ANTHROPIC_AUTH_TOKEN: "t", CLAUDE_CODE_USE_BEDROCK: "1", PATH: "/bin" });
     expect(env).toEqual({ PATH: "/bin" });
+  });
+});
+
+describe("cleanNote", () => {
+  it("strips wrapping quotes and keeps short notes as they are", () => {
+    expect(cleanNote('"Hi Jane, great meeting you!"')).toBe("Hi Jane, great meeting you!");
+  });
+  it("cuts long notes to 200 characters at a word boundary", () => {
+    const note = cleanNote("word ".repeat(80));
+    expect(note.length).toBeLessThanOrEqual(NOTE_MAX);
+    expect(note.endsWith("word")).toBe(true);
   });
 });

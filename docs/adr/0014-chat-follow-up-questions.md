@@ -15,3 +15,5 @@
 - **New status:** `needs_note`. An empty note (`""`) means "send without a note". A null note means "not asked yet".
 
 **Consequences:** Each chat invite now waits for the owner's answer to the note question, so the "request sent" reply comes after that answer, not about 90 s after the first message. The safety rails don't change: the cap and the "already met" check run before the note question, and the delay and the checkpoint stop run before the click. To remove the note step, have `act` treat a null note as `""`.
+
+**Update: drafted notes.** The note question also offers **Draft one for me**. It runs one `claude -p` call with no tools on the Pro login. The prompt is limited to what the request says about how we met, and the result is cut to 200 characters, LinkedIn's limit for free accounts. The draft is shown with **Send this** and **Send without note** buttons. It is sent only after the owner taps **Send this**; replying with text replaces it.

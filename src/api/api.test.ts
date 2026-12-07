@@ -41,6 +41,7 @@ async function setup(opts: { strong?: boolean; runner?: Runner } = {}) {
   const runner: Runner = opts.runner ?? {
     resolve: () => Promise.resolve({ ok: true, value: JSON.stringify({ candidates: [candidate(opts.strong ?? true)] }) }),
     searchLinkedIn: () => Promise.resolve({ ok: true, value: { kind: "results", json: JSON.stringify({ candidates: [] }) } }),
+    draftNote: () => Promise.resolve({ ok: true as const, value: "Hi" }),
     act: () => Promise.resolve({ ok: true, value: "connected" }),
   };
   const worker = createWorker({
@@ -90,7 +91,7 @@ describe("auth", () => {
 
 describe("POST /v1/connect", () => {
   it("responds 202 with a jobId without waiting on a runner that never resolves", async () => {
-    const { call } = await setup({ runner: { resolve: () => new Promise(() => undefined), searchLinkedIn: () => new Promise(() => undefined), act: () => new Promise(() => undefined) } });
+    const { call } = await setup({ runner: { resolve: () => new Promise(() => undefined), searchLinkedIn: () => new Promise(() => undefined), draftNote: () => new Promise(() => undefined), act: () => new Promise(() => undefined) } });
     const t0 = Date.now();
     const res = await call("POST", "/v1/connect", { body: { query: "Ada" } });
     expect(res.status).toBe(202);

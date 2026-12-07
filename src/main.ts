@@ -3,6 +3,7 @@ import { createServer } from "node:http";
 import { dirname } from "node:path";
 import { createApiHandler } from "./api/api.js";
 import { createChannel } from "./channel/channel.js";
+import { chosenPerson } from "./channel/replies.js";
 import { loadTelegramConfig } from "./channel/config.js";
 import { createTelegramAdapter } from "./channel/telegram.js";
 import { loadConfig } from "./config.js";
@@ -30,11 +31,16 @@ function main(): void {
   const useTelegram = Boolean(process.env.TELEGRAM_BOT_TOKEN) && Boolean(process.env.TELEGRAM_OWNER_CHAT_ID);
   const tg = useTelegram ? loadTelegramConfig(process.env) : undefined;
   const adapter = tg && createTelegramAdapter(tg);
+  const runner = demo ? createDemoRunner() : createClaudeRunner();
   const channel = createChannel({
     store,
     sender: adapter?.sender ?? { send: () => Promise.resolve() },
     ownerChatId: tg?.ownerChatId ?? "",
     dailyCap: cfg.dailyCap,
+    draftNote: async (job) => {
+      const res = await runner.draftNote({ query: job.query, ...chosenPerson(job) });
+      return res.ok ? res.value : null;
+    },
   });
   channel.onConfirm = (jobId, linkedinUrl) => {
     confirmJob(store, jobId, linkedinUrl);
@@ -42,7 +48,7 @@ function main(): void {
 
   const worker = createWorker({
     store,
-    runner: demo ? createDemoRunner() : createClaudeRunner(),
+    runner,
     reporter: { notify: (job) => channel.report(job) },
     delay: demo ? () => new Promise((r) => setTimeout(r, 1500)) : humanDelay,
     threshold: cfg.threshold,
