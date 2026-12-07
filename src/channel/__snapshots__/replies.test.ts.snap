@@ -35,7 +35,7 @@ exports[`renderReply > snapshot cap_reached fr 1`] = `
 exports[`renderReply > snapshot checkpoint en 1`] = `
 {
   "buttons": [],
-  "text": "URGENT: LinkedIn showed a checkpoint or captcha. The queue is paused. Solve it in the browser, then resume.",
+  "text": "URGENT: LinkedIn showed a checkpoint or captcha. The queue is paused. Solve it in the browser, then send /resume.",
   "urgent": true,
 }
 `;
@@ -43,7 +43,7 @@ exports[`renderReply > snapshot checkpoint en 1`] = `
 exports[`renderReply > snapshot checkpoint fr 1`] = `
 {
   "buttons": [],
-  "text": "URGENT : LinkedIn a demandé une vérification ou un captcha. La file est en pause. Résolvez-le dans le navigateur, puis reprenez.",
+  "text": "URGENT : LinkedIn a demandé une vérification ou un captcha. La file est en pause. Résolvez-le dans le navigateur, puis envoyez /resume.",
   "urgent": true,
 }
 `;

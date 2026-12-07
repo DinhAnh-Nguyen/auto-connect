@@ -54,7 +54,7 @@ function main(): void {
   const worker = createWorker({
     store,
     runner,
-    reporter: { notify: (job) => channel.report(job) },
+    reporter: { notify: (job) => channel.report(job), notice: (kind, job) => channel.notice(kind, job) },
     delay: demo ? () => new Promise((r) => setTimeout(r, 1500)) : humanDelay,
     threshold: cfg.threshold,
     dailyCap: cfg.dailyCap,

@@ -20,7 +20,7 @@ function setup(opts: { resolve?: RunnerResult<string>[]; act?: RunnerResult<ActO
   const resolves = [...(opts.resolve ?? [{ ok: true as const, value: strong }])];
   const acts = [...(opts.act ?? [{ ok: true as const, value: "connected" as const }])];
   const searches = [...(opts.search ?? [])];
-  const log = { resolve: 0, act: 0, search: 0, delays: 0, notified: [] as Job[] };
+  const log = { resolve: 0, act: 0, search: 0, delays: 0, notified: [] as Job[], notices: [] as { kind: string; jobId: number }[] };
   const runner: Runner = {
     resolve: () => {
       log.resolve++;
@@ -39,6 +39,10 @@ function setup(opts: { resolve?: RunnerResult<string>[]; act?: RunnerResult<ActO
   const reporter: Reporter = {
     notify: (job) => {
       log.notified.push(job);
+      return Promise.resolve();
+    },
+    notice: (kind, job) => {
+      log.notices.push({ kind, jobId: job.id });
       return Promise.resolve();
     },
   };
@@ -154,6 +158,31 @@ describe("safety rails", () => {
     expect(store.isPaused()).toBe(true);
     expect(store.getJob(b.id)?.status).toBe("queued");
     expect(log.notified).toEqual([]);
+  });
+
+  it("tells the reporter when Claude is logged out", async () => {
+    const { store, worker, log } = setup({ resolve: [{ ok: false, failure: "auth_expired" }] });
+    const a = store.enqueue({ query: "A", note: "" });
+    await worker.runUntilIdle();
+    expect(log.notices).toEqual([{ kind: "claude_logged_out", jobId: a.id }]);
+  });
+
+  it("tells the reporter once when the usage limit is reached, and keeps retrying", async () => {
+    const fail = { ok: false, failure: "rate_limit" } as const;
+    const { store, worker, log, advance } = setup({ resolve: [fail, fail] });
+    const a = store.enqueue({ query: "A", note: "" });
+    await worker.runUntilIdle();
+    advance(15 * 60_000);
+    await worker.runUntilIdle();
+    expect(store.getJob(a.id)?.attempts).toBe(2);
+    expect(log.notices).toEqual([{ kind: "usage_limit", jobId: a.id }]);
+  });
+
+  it("does not send a notice for a plain timeout", async () => {
+    const { store, worker, log } = setup({ resolve: [{ ok: false, failure: "timeout" }] });
+    store.enqueue({ query: "A", note: "" });
+    await worker.runUntilIdle();
+    expect(log.notices).toEqual([]);
   });
 
   it("runs the requeued job after resume when auth had expired", async () => {
