@@ -35,5 +35,8 @@
   },
   "simple-git-hooks": {
     "pre-commit": "npm run check"
+  },
+  "dependencies": {
+    "zod": "^4.6.7"
   }
 }
