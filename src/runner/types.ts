@@ -33,7 +33,12 @@ export interface Runner {
   act(input: { linkedinUrl: string; note: string | null }): Promise<RunnerResult<ActOutcome>>;
 }
 
+/** Pauses and holds that need an owner message beyond the job's own status. */
+export type NoticeKind = "claude_logged_out" | "usage_limit";
+
 /** Called with the job in its final status for this run; the Telegram channel (#7) implements it. */
 export interface Reporter {
   notify(job: Job): Promise<void>;
+  /** Tells the owner why the queue paused or a job is held back, with what to do (the job's language is used). */
+  notice?(kind: NoticeKind, job: Job): Promise<void>;
 }

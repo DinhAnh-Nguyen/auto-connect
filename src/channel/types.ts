@@ -1,3 +1,4 @@
+import type { NoticeKind } from "../runner/types.js";
 import type { Job } from "../store/store.js";
 
 export type { Lang } from "../store/store.js";
@@ -37,6 +38,8 @@ export interface Channel {
   handleTap(tap: Tap): Promise<void>;
   /** Called by the worker with a job's final status. */
   report(job: Job): Promise<void>;
+  /** Tells the owner about a pause or held-back job, with what to do. */
+  notice(kind: NoticeKind, job: Job): Promise<void>;
   sendWeeklySummary(): Promise<void>;
   /** Wired later by the API/worker: runs confirm for the tapped candidate. */
   onConfirm: (jobId: number, linkedinUrl: string) => void | Promise<void>;

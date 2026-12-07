@@ -1,6 +1,7 @@
+import type { NoticeKind } from "../runner/types.js";
 import { enqueueConnect } from "../jobs/enqueue.js";
 import type { Job, Store } from "../store/store.js";
-import { ackReply, draftReply, followUpReply, parseCandidates, renderReply } from "./replies.js";
+import { ackReply, draftReply, followUpReply, parseCandidates, renderNotice, renderReply } from "./replies.js";
 import { computeWeeklySummary, renderSummary } from "./summary.js";
 import type { Channel, Inbound, Lang, Sender, Tap } from "./types.js";
 
@@ -150,6 +151,10 @@ export function createChannel(opts: ChannelOptions): Channel {
     async report(job: Job) {
       await sender.send(renderReply(job, job.lang));
       store.markPushed(job.id);
+    },
+
+    async notice(kind: NoticeKind, job: Job) {
+      await sender.send(renderNotice(kind, job.lang));
     },
 
     async sendWeeklySummary() {
