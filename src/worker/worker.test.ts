@@ -60,7 +60,7 @@ function setup(opts: { resolve?: RunnerResult<string>[]; act?: RunnerResult<ActO
 describe("worker outcomes", () => {
   it("connects a confident match after the injected delay, and logs it as met", async () => {
     const { store, worker, log } = setup();
-    const j = store.enqueue({ query: "Ada at Acme" });
+    const j = store.enqueue({ query: "Ada at Acme", note: "" });
     await worker.runUntilIdle();
     const done = store.getJob(j.id);
     expect(done?.status).toBe("connected");
@@ -75,14 +75,14 @@ describe("worker outcomes", () => {
 
   it.each([["pending"], ["already_connected"]] as const)("maps act outcome %s", async (outcome) => {
     const { store, worker } = setup({ act: [{ ok: true, value: outcome }] });
-    const j = store.enqueue({ query: "Ada" });
+    const j = store.enqueue({ query: "Ada", note: "" });
     await worker.runUntilIdle();
     expect(store.getJob(j.id)?.status).toBe(outcome);
   });
 
   it("returns needs_confirmation with candidates and never acts on a weak match", async () => {
     const { store, worker, log } = setup({ resolve: [{ ok: true, value: weak }] });
-    const j = store.enqueue({ query: "Ada" });
+    const j = store.enqueue({ query: "Ada", note: "" });
     await worker.runUntilIdle();
     const done = store.getJob(j.id);
     expect(done?.status).toBe("needs_confirmation");
@@ -97,8 +97,8 @@ describe("worker outcomes", () => {
         { ok: true, value: JSON.stringify({ candidates: [] }) },
       ],
     });
-    const a = store.enqueue({ query: "A" });
-    const b = store.enqueue({ query: "B" });
+    const a = store.enqueue({ query: "A", note: "" });
+    const b = store.enqueue({ query: "B", note: "" });
     await worker.runUntilIdle();
     expect(store.getJob(a.id)?.status).toBe("error");
     expect(store.getJob(b.id)?.status).toBe("needs_confirmation");
@@ -106,10 +106,10 @@ describe("worker outcomes", () => {
 
   it("skips Act for someone already in the met log and does not count against the cap", async () => {
     const { store, worker, log } = setup();
-    const first = store.enqueue({ query: "Ada" });
+    const first = store.enqueue({ query: "Ada", note: "" });
     store.recordMet({ linkedinUrl: URL_A, name: "Ada", jobId: first.id, status: "pending" });
     store.setStatus(first.id, "pending");
-    const j = store.enqueue({ query: "Ada again" });
+    const j = store.enqueue({ query: "Ada again", note: "" });
     store.setStatus(first.id, "error"); // keep first out of the queue and the cap
     await worker.runUntilIdle();
     expect(store.getJob(j.id)?.status).toBe("pending");
@@ -122,8 +122,8 @@ describe("safety rails", () => {
   it("stops at the daily cap with cap_reached, without delay or act", async () => {
     const other = JSON.stringify({ candidates: [cand("https://www.linkedin.com/in/bob", true)] });
     const { store, worker, log } = setup({ cap: 1, resolve: [{ ok: true, value: strong }, { ok: true, value: other }] });
-    const a = store.enqueue({ query: "A" });
-    const b = store.enqueue({ query: "B" });
+    const a = store.enqueue({ query: "A", note: "" });
+    const b = store.enqueue({ query: "B", note: "" });
     await worker.runUntilIdle();
     expect(store.getJob(a.id)?.status).toBe("connected");
     expect(store.getJob(b.id)?.status).toBe("cap_reached");
@@ -132,8 +132,8 @@ describe("safety rails", () => {
 
   it("pauses on checkpoint, notifies, and runs no further jobs until resume", async () => {
     const { store, worker, log } = setup({ act: [{ ok: true, value: "checkpoint" }] });
-    const a = store.enqueue({ query: "A" });
-    const b = store.enqueue({ query: "B" });
+    const a = store.enqueue({ query: "A", note: "" });
+    const b = store.enqueue({ query: "B", note: "" });
     await worker.runUntilIdle();
     expect(store.getJob(a.id)?.status).toBe("checkpoint");
     expect(store.isPaused()).toBe(true);
@@ -146,8 +146,8 @@ describe("safety rails", () => {
 
   it("pauses when auth has expired", async () => {
     const { store, worker, log } = setup({ resolve: [{ ok: false, failure: "auth_expired" }] });
-    const a = store.enqueue({ query: "A" });
-    const b = store.enqueue({ query: "B" });
+    const a = store.enqueue({ query: "A", note: "" });
+    const b = store.enqueue({ query: "B", note: "" });
     await worker.runUntilIdle();
     expect(store.getJob(a.id)?.status).toBe("queued");
     expect(store.isPaused()).toBe(true);
@@ -157,7 +157,7 @@ describe("safety rails", () => {
 
   it("runs the requeued job after resume when auth had expired", async () => {
     const { store, worker } = setup({ resolve: [{ ok: false, failure: "auth_expired" }] });
-    const a = store.enqueue({ query: "A" });
+    const a = store.enqueue({ query: "A", note: "" });
     await worker.runUntilIdle();
     expect(store.isPaused()).toBe(true);
     store.resume();
@@ -167,7 +167,7 @@ describe("safety rails", () => {
 
   it("errors without retrying on an unclassified failure", async () => {
     const { store, worker, log } = setup({ resolve: [{ ok: false, failure: "error" }] });
-    const a = store.enqueue({ query: "A" });
+    const a = store.enqueue({ query: "A", note: "" });
     await worker.runUntilIdle();
     expect(store.getJob(a.id)?.status).toBe("error");
     expect(log.resolve).toBe(1);
@@ -179,7 +179,7 @@ describe("retry backoff", () => {
   it.each(["timeout", "rate_limit"] as const)("requeues on %s at 15m, 1h, 4h, then errors", async (failure) => {
     const fail = { ok: false, failure } as const;
     const { store, worker, log, advance } = setup({ resolve: [fail, fail, fail, fail] });
-    const j = store.enqueue({ query: "A" });
+    const j = store.enqueue({ query: "A", note: "" });
     for (const [waitMs, attempts] of [
       [15 * 60_000, 1],
       [60 * 60_000, 2],
@@ -203,7 +203,7 @@ describe("retry backoff", () => {
 describe("LinkedIn search alongside Resolve (ADR-0012, ADR-0013)", () => {
   it("not confident on web: one LinkedIn search finds a confident match and connects", async () => {
     const { store, worker, log } = setup({ resolve: [{ ok: true, value: weak }], search: [{ ok: true, value: { kind: "results", json: strong } }], searchCap: 15 });
-    const job = store.enqueue({ query: "Jane, SAIT student" });
+    const job = store.enqueue({ query: "Jane, SAIT student", note: "" });
     await worker.runUntilIdle();
     expect(log.search).toBe(1);
     expect(store.getJob(job.id)?.status).toBe("connected");
@@ -212,7 +212,7 @@ describe("LinkedIn search alongside Resolve (ADR-0012, ADR-0013)", () => {
 
   it("searches alongside web Resolve even when the web match is confident", async () => {
     const { worker, store, log } = setup({ searchCap: 15 });
-    const job = store.enqueue({ query: "Jane" });
+    const job = store.enqueue({ query: "Jane", note: "" });
     await worker.runUntilIdle();
     expect(log.search).toBe(1);
     expect(log.delays).toBe(2);
@@ -221,14 +221,14 @@ describe("LinkedIn search alongside Resolve (ADR-0012, ADR-0013)", () => {
 
   it("a failed web Resolve still connects when the LinkedIn search is confident", async () => {
     const { store, worker } = setup({ resolve: [{ ok: false, failure: "timeout" }], search: [{ ok: true, value: { kind: "results", json: strong } }], searchCap: 15 });
-    const job = store.enqueue({ query: "Jane" });
+    const job = store.enqueue({ query: "Jane", note: "" });
     await worker.runUntilIdle();
     expect(store.getJob(job.id)?.status).toBe("connected");
   });
 
   it("respects the daily search cap", async () => {
     const { store, worker, log } = setup({ resolve: [{ ok: true, value: weak }], searchCap: 0 });
-    const job = store.enqueue({ query: "Jane" });
+    const job = store.enqueue({ query: "Jane", note: "" });
     await worker.runUntilIdle();
     expect(log.search).toBe(0);
     expect(store.getJob(job.id)?.status).toBe("needs_confirmation");
@@ -236,7 +236,7 @@ describe("LinkedIn search alongside Resolve (ADR-0012, ADR-0013)", () => {
 
   it("checkpoint during search pauses the queue and never acts", async () => {
     const { store, worker, log } = setup({ resolve: [{ ok: true, value: weak }], search: [{ ok: true, value: { kind: "checkpoint" } }], searchCap: 15 });
-    const job = store.enqueue({ query: "Jane" });
+    const job = store.enqueue({ query: "Jane", note: "" });
     await worker.runUntilIdle();
     expect(store.getJob(job.id)?.status).toBe("checkpoint");
     expect(store.isPaused()).toBe(true);
@@ -245,7 +245,7 @@ describe("LinkedIn search alongside Resolve (ADR-0012, ADR-0013)", () => {
 
   it("a failed search falls back to the web-search answer", async () => {
     const { store, worker } = setup({ resolve: [{ ok: true, value: weak }], search: [{ ok: false, failure: "timeout" }], searchCap: 15 });
-    const job = store.enqueue({ query: "Jane" });
+    const job = store.enqueue({ query: "Jane", note: "" });
     await worker.runUntilIdle();
     expect(store.getJob(job.id)?.status).toBe("needs_confirmation");
   });
@@ -259,5 +259,19 @@ describe("timed", () => {
     expect(lines).toHaveLength(2);
     expect(lines[0]).toMatch(/^job 7 resolve \d+\.\ds$/);
     expect(lines[1]).toMatch(/^job 7 act \d+\.\ds$/);
+  });
+});
+
+describe("note question", () => {
+  it("asks for a note before acting when none was decided, then acts after setNote", async () => {
+    const { store, worker, log } = setup();
+    const job = store.enqueue({ query: "Ada" });
+    await worker.runUntilIdle();
+    expect(store.getJob(job.id)).toMatchObject({ status: "needs_note", linkedinUrl: URL_A });
+    expect(log.act).toBe(0);
+    store.setNote(job.id, "Hi Ada");
+    await worker.runUntilIdle();
+    expect(log.resolve).toBe(1);
+    expect(store.getJob(job.id)?.status).toBe("connected");
   });
 });

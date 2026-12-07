@@ -107,7 +107,8 @@ export function createApiHandler(deps: ApiDeps): (req: IncomingMessage, res: Ser
     }
 
     if (path === "/v1/connect") {
-      const result = enqueueConnect(store, { ...body, idempotencyKey: `api:${key}` });
+      // API callers are never asked for a note: no note means send without one ("").
+      const result = enqueueConnect(store, { note: "", ...body, idempotencyKey: `api:${key}` });
       return result.ok ? send(res, 202, { jobId: result.job.id }) : send(res, 400, { error: result.error });
     }
 

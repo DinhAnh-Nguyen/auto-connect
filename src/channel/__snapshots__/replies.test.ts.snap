@@ -51,7 +51,7 @@ exports[`renderReply > snapshot checkpoint fr 1`] = `
 exports[`renderReply > snapshot connected en 1`] = `
 {
   "buttons": [],
-  "text": "Connected: https://www.linkedin.com/in/jane",
+  "text": "Done! Invitation sent to Jane Doe: https://www.linkedin.com/in/jane",
   "urgent": false,
 }
 `;
@@ -59,7 +59,7 @@ exports[`renderReply > snapshot connected en 1`] = `
 exports[`renderReply > snapshot connected fr 1`] = `
 {
   "buttons": [],
-  "text": "Connecté : https://www.linkedin.com/in/jane",
+  "text": "C'est fait ! Invitation envoyée à Jane Doe : https://www.linkedin.com/in/jane",
   "urgent": false,
 }
 `;
