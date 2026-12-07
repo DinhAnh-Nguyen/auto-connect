@@ -1,6 +1,6 @@
 # 0006: ntfy for push, with action buttons for confirm
 
-**Status:** accepted · **Door:** two-way
+**Status:** superseded by ADR-0011 · **Door:** two-way
 
 **Context:** Async results need a free way to reach an iPhone, and `needs_confirmation` needs a one-tap choice.
 

@@ -14,7 +14,7 @@
 - **Checkpoint:** any LinkedIn verification, captcha or security wall. The app always stops and pauses when it hits one.
 - **Paused:** the state after a checkpoint. Jobs queue up but don't run until a manual resume.
 - **Cap:** the most connection requests the app sends per day (`DAILY_CAP`). Deduped jobs don't count.
-- **Push:** the ntfy notification that delivers a job's result to the phone.
+- **Channel:** a chat front door (Telegram first, ADR-0011). It turns an incoming message into a job and sends the job's result back as a **reply** in the same chat.
 - **Met log:** the SQLite record of everyone I asked it to connect with.
 - **Owner:** the one person a server instance belongs to.
 - **Self-host:** another person running their own instance with their own Claude account and LinkedIn.

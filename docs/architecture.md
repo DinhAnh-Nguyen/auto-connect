@@ -12,9 +12,9 @@ The playbook steps applied to this project: one owner, about 5 requests a day, o
 | Latency | p95 ≤ 5 min from request to push | `pushed_at - created_at` in SQLite |
 | Safety | ≤ `DAILY_CAP` connects a day; never act after a checkpoint | tests (T5); `cap_used` per day |
 | Availability | best effort; MTTR ≤ 15 min after an alert | healthchecks.io alert plus `setup.sh` rebuild |
-| Security | no open inbound ports; token and ntfy topic only in `.env` | config review in T8 |
+| Security | no open inbound ports; API token, Telegram bot token and chat id only in `.env` | config review in T8 |
 
-**Constraints:** free tier only (Oracle VM, Claude Pro, ntfy, Cloudflare). LinkedIn has no API. iOS Shortcuts time out at about 60 s. Pro usage limits apply. Coupling is kept loose with interfaces (`Runner`, `Notifier`, `Store`), so each constraint can be swapped out (ADR-0001, 0006).
+**Constraints:** free tier only (Oracle VM, Claude Pro, Telegram Bot API, Cloudflare). LinkedIn has no API. iOS Shortcuts time out at about 60 s. Pro usage limits apply. Coupling is kept loose with interfaces (`Runner`, `Channel`, `Store`), so each constraint can be swapped out (ADR-0001, 0011).
 
 ## 2. Pattern: modular monolith (ADR-0007)
 ```
@@ -23,7 +23,7 @@ iPhone Shortcut ──HTTPS──> Cloudflare tunnel ──> Node process
                                                    ├─ store    (node:sqlite: jobs, met log, cap, paused, idempotency keys)
                                                    ├─ worker   (serial loop, delay, cap, retry/backoff)
                                                    ├─ runner   (claude -p --output-format json + Playwright MCP)
-                                                   ├─ notifier (ntfy)
+                                                   ├─ channel (Telegram)
                                                    └─ canary   (daily login check, plain Playwright)
 ```
 
@@ -46,5 +46,5 @@ Not applicable.
 ## 7. Availability and observability (ADR-0010)
 - systemd `Restart=always`, `/healthz`, and a healthchecks.io ping that pushes when the server is down.
 - A daily LinkedIn canary (no Claude, no clicks) pauses the queue and pushes if logged out.
-- Each job records timings, status and confidence. A weekly ntfy summary reports p95 latency, confirmation rate, errors and cap use.
+- Each job records timings, status and confidence. A weekly Telegram summary reports p95 latency, confirmation rate, errors and cap use.
 - Structured JSON logs go to journald. Logs contain no PII beyond names.

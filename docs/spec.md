@@ -4,16 +4,16 @@
 From a phone, with zero taps after speaking, Claude finds a person I met and sends them a LinkedIn connection request. It also saves them as a contact.
 
 ## Flow
-1. **Capture.** I tell the iOS Shortcut a query (name, company, context) by voice or text.
-2. **Save contact.** The Shortcut immediately saves an iPhone contact from the query, with the note "met at X, <date>".
-3. **Request.** The Shortcut sends `POST /v1/connect` with a bearer token and `{ "query": "...", "note"?: "..." }`. The server enqueues a **job** and replies `202 { jobId }` right away (ADR-0003).
+1. **Capture.** I send the query (name, company, context) to the Telegram bot by text or dictation (ADR-0011). The optional iOS Shortcut and the HTTP API take the same query.
+2. **Save contact.** (Shortcut only, optional) The Shortcut saves an iPhone contact from the query, with the note "met at X, <date>".
+3. **Request.** The channel (or `POST /v1/connect` with a bearer token and `{ "query": "...", "note"?: "..." }`) enqueues a **job**. The bot replies "queued" right away, and the API replies `202 { jobId }` (ADR-0003).
 4. **Worker.** One job runs at a time, in order, from the SQLite queue (ADR-0005).
 5. **Resolve.** The worker runs `claude -p` with the resolve prompt. Claude uses web search and returns candidates, each with a filled-in **rubric**. The server computes **confidence** from the rubric with a pure function (ADR-0004).
 6. **Dedupe.** If the top candidate's LinkedIn URL is already in the met log, skip Act and report its last known status. A skipped job does not count against the cap.
 7. **Act.** If confidence ≥ `CONFIDENCE_THRESHOLD` (default 0.85) and today's cap isn't used up, wait a random 20–90 s, then Claude uses Playwright MCP to open the profile and click Connect. It adds a note only if one was given.
    Otherwise the result is `needs_confirmation` with the top 3 candidates.
-8. **Notify.** The server sends the result to my phone with ntfy (ADR-0006). A `needs_confirmation` push has one action button per candidate.
-9. **Confirm.** Tapping a candidate opens the confirm Shortcut, which calls `POST /v1/connect/confirm { jobId, linkedinUrl }`. This skips Resolve but still goes through dedupe, the cap, the delay and the checkpoint check.
+8. **Notify.** The server replies in the same chat (ADR-0011), in English or French to match the request. A `needs_confirmation` reply has one inline button per candidate (up to 3).
+9. **Confirm.** Tapping a candidate button (or calling `POST /v1/connect/confirm { jobId, linkedinUrl }`) skips Resolve but still goes through dedupe, the cap, the delay and the checkpoint check.
 
 ## API
 - `POST /v1/connect`: `{ query, note? }` → `202 { jobId }`
@@ -48,7 +48,7 @@ A single SQLite file (`node:sqlite`, no dependencies) holds the jobs, the met lo
 ## Constraints
 - Free: Oracle Cloud always-free VM, Claude Code signed in with the owner's own Pro account, Playwright with a persistent Chrome profile.
 - Safety rails: `DAILY_CAP` (default 5), a random 20–90 s delay before acting, stop and pause on checkpoint, a serial queue.
-- HTTPS via Caddy or a Cloudflare tunnel. Personal values (token, ntfy topic, threshold, cap) live in `.env`.
+- HTTPS via Caddy or a Cloudflare tunnel. Personal values (token, Telegram bot token and owner chat id, threshold, cap) live in `.env`. They are personal data that stay on the owner's server, in the spirit of PIPEDA.
 
 ## Open questions
 - **Resolve source (from T2).** WebSearch alone could not find an ordinary person (a student); it returned one wrong namesake, correctly marked `needs_confirmation`. Decide whether resolve also searches inside the logged-in LinkedIn session (adds browser actions to the daily budget), or whether the user can pass a profile URL directly.

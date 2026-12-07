@@ -14,6 +14,8 @@ On the VM, `claude -p` + Playwright MCP connects with one real person by hand.
 - [ ] `docs/spike-notes.md` records: commands, MCP config, how login persisted, the Connect selectors/flow, what a checkpoint looks like, time taken
 - [ ] Any new decision goes in an ADR; any open question goes in the spec
 
+> These tickets moved to GitHub Issues #4–#10, which are now the source of truth.
+
 ### T3: Rubric, scoring and resolve schema
 - [ ] zod schema for the resolve output (candidates + rubric)
 - [ ] pure `score(rubric)` and `decide(candidates, threshold)` functions
