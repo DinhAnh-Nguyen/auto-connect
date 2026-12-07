@@ -1,0 +1,35 @@
+import { z } from "zod";
+import { parseEnv, type Env } from "./env.js";
+
+const Schema = z.object({
+  AUTH_TOKEN: z.string().min(16, "must be at least 16 characters"),
+  PORT: z.coerce.number().int().min(1).max(65535).default(8787),
+  DAILY_CAP: z.coerce.number().int().min(0).default(5),
+  CONFIDENCE_THRESHOLD: z.coerce.number().min(0).max(1).default(0.85),
+  TIMEZONE: z.string().default("UTC"),
+  DB_PATH: z.string().default("data/auto-connect.db"),
+  POLL_INTERVAL_MS: z.coerce.number().int().min(100).default(5000),
+});
+
+export interface AppConfig {
+  authToken: string;
+  port: number;
+  dailyCap: number;
+  threshold: number;
+  timeZone: string;
+  dbPath: string;
+  pollIntervalMs: number;
+}
+
+export function loadConfig(env: Env): AppConfig {
+  const vars = parseEnv(Schema, env, "config");
+  return {
+    authToken: vars.AUTH_TOKEN,
+    port: vars.PORT,
+    dailyCap: vars.DAILY_CAP,
+    threshold: vars.CONFIDENCE_THRESHOLD,
+    timeZone: vars.TIMEZONE,
+    dbPath: vars.DB_PATH,
+    pollIntervalMs: vars.POLL_INTERVAL_MS,
+  };
+}

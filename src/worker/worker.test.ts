@@ -1,0 +1,195 @@
+import { describe, expect, it } from "vitest";
+import type { ActOutcome, Reporter, Runner, RunnerResult } from "../runner/types.js";
+import { openStore, type Job } from "../store/store.js";
+import { createWorker } from "./worker.js";
+
+const URL_A = "https://www.linkedin.com/in/ada";
+const cand = (url: string, strong: boolean) => ({
+  name: "Ada",
+  linkedinUrl: url,
+  rubric: strong
+    ? { nameMatch: "exact", companyMatch: "match", titleContextMatch: "match", uniqueResult: true }
+    : { nameMatch: "partial", companyMatch: "unknown", titleContextMatch: "unknown", uniqueResult: false },
+});
+const strong = JSON.stringify({ candidates: [cand(URL_A, true)] });
+const weak = JSON.stringify({ candidates: [cand(URL_A, false)] });
+
+function setup(opts: { resolve?: RunnerResult<string>[]; act?: RunnerResult<ActOutcome>[]; cap?: number } = {}) {
+  let now = new Date("2026-03-10T15:00:00Z");
+  const store = openStore({ path: ":memory:", now: () => now });
+  const resolves = [...(opts.resolve ?? [{ ok: true as const, value: strong }])];
+  const acts = [...(opts.act ?? [{ ok: true as const, value: "connected" as const }])];
+  const log = { resolve: 0, act: 0, delays: 0, notified: [] as Job[] };
+  const runner: Runner = {
+    resolve: () => {
+      log.resolve++;
+      return Promise.resolve(resolves.shift() ?? { ok: true, value: strong });
+    },
+    act: () => {
+      log.act++;
+      return Promise.resolve(acts.shift() ?? { ok: true, value: "connected" });
+    },
+  };
+  const reporter: Reporter = {
+    notify: (job) => {
+      log.notified.push(job);
+      return Promise.resolve();
+    },
+  };
+  const worker = createWorker({
+    store,
+    runner,
+    reporter,
+    delay: () => {
+      log.delays++;
+      return Promise.resolve();
+    },
+    threshold: 0.85,
+    dailyCap: opts.cap ?? 5,
+    now: () => now,
+  });
+  return { store, worker, log, advance: (ms: number) => (now = new Date(now.getTime() + ms)) };
+}
+
+describe("worker outcomes", () => {
+  it("connects a confident match after the injected delay, and logs it as met", async () => {
+    const { store, worker, log } = setup();
+    const j = store.enqueue({ query: "Ada at Acme" });
+    await worker.runUntilIdle();
+    const done = store.getJob(j.id);
+    expect(done?.status).toBe("connected");
+    expect(done?.linkedinUrl).toBe(URL_A);
+    expect(done?.confidence).toBe(1);
+    expect(done?.startedAt).not.toBeNull();
+    expect(done?.pushedAt).not.toBeNull();
+    expect(log.delays).toBe(1);
+    expect(store.findMet(URL_A)?.status).toBe("connected");
+    expect(log.notified.map((n) => n.status)).toEqual(["connected"]);
+  });
+
+  it.each([["pending"], ["already_connected"]] as const)("maps act outcome %s", async (outcome) => {
+    const { store, worker } = setup({ act: [{ ok: true, value: outcome }] });
+    const j = store.enqueue({ query: "Ada" });
+    await worker.runUntilIdle();
+    expect(store.getJob(j.id)?.status).toBe(outcome);
+  });
+
+  it("returns needs_confirmation with candidates and never acts on a weak match", async () => {
+    const { store, worker, log } = setup({ resolve: [{ ok: true, value: weak }] });
+    const j = store.enqueue({ query: "Ada" });
+    await worker.runUntilIdle();
+    const done = store.getJob(j.id);
+    expect(done?.status).toBe("needs_confirmation");
+    expect(done?.candidates).toHaveLength(1);
+    expect(log.act).toBe(0);
+  });
+
+  it("errors on malformed or empty resolve output", async () => {
+    const { store, worker } = setup({
+      resolve: [
+        { ok: true, value: "not json" },
+        { ok: true, value: JSON.stringify({ candidates: [] }) },
+      ],
+    });
+    const a = store.enqueue({ query: "A" });
+    const b = store.enqueue({ query: "B" });
+    await worker.runUntilIdle();
+    expect(store.getJob(a.id)?.status).toBe("error");
+    expect(store.getJob(b.id)?.status).toBe("error");
+  });
+
+  it("skips Act for someone already in the met log and does not count against the cap", async () => {
+    const { store, worker, log } = setup();
+    const first = store.enqueue({ query: "Ada" });
+    store.recordMet({ linkedinUrl: URL_A, name: "Ada", jobId: first.id, status: "pending" });
+    store.setStatus(first.id, "pending");
+    const j = store.enqueue({ query: "Ada again" });
+    store.setStatus(first.id, "error"); // keep first out of the queue and the cap
+    await worker.runUntilIdle();
+    expect(store.getJob(j.id)?.status).toBe("pending");
+    expect(log.act).toBe(0);
+    expect(log.delays).toBe(0);
+  });
+});
+
+describe("safety rails", () => {
+  it("stops at the daily cap with cap_reached, without delay or act", async () => {
+    const other = JSON.stringify({ candidates: [cand("https://www.linkedin.com/in/bob", true)] });
+    const { store, worker, log } = setup({ cap: 1, resolve: [{ ok: true, value: strong }, { ok: true, value: other }] });
+    const a = store.enqueue({ query: "A" });
+    const b = store.enqueue({ query: "B" });
+    await worker.runUntilIdle();
+    expect(store.getJob(a.id)?.status).toBe("connected");
+    expect(store.getJob(b.id)?.status).toBe("cap_reached");
+    expect(log.act).toBe(1);
+  });
+
+  it("pauses on checkpoint, notifies, and runs no further jobs until resume", async () => {
+    const { store, worker, log } = setup({ act: [{ ok: true, value: "checkpoint" }] });
+    const a = store.enqueue({ query: "A" });
+    const b = store.enqueue({ query: "B" });
+    await worker.runUntilIdle();
+    expect(store.getJob(a.id)?.status).toBe("checkpoint");
+    expect(store.isPaused()).toBe(true);
+    expect(store.getJob(b.id)?.status).toBe("queued");
+    expect(log.notified.map((n) => n.status)).toEqual(["checkpoint"]);
+    store.resume();
+    await worker.runUntilIdle();
+    expect(store.getJob(b.id)?.status).toBe("connected");
+  });
+
+  it("pauses when auth has expired", async () => {
+    const { store, worker, log } = setup({ resolve: [{ ok: false, failure: "auth_expired" }] });
+    const a = store.enqueue({ query: "A" });
+    const b = store.enqueue({ query: "B" });
+    await worker.runUntilIdle();
+    expect(store.getJob(a.id)?.status).toBe("queued");
+    expect(store.isPaused()).toBe(true);
+    expect(store.getJob(b.id)?.status).toBe("queued");
+    expect(log.notified).toEqual([]);
+  });
+
+  it("runs the requeued job after resume when auth had expired", async () => {
+    const { store, worker } = setup({ resolve: [{ ok: false, failure: "auth_expired" }] });
+    const a = store.enqueue({ query: "A" });
+    await worker.runUntilIdle();
+    expect(store.isPaused()).toBe(true);
+    store.resume();
+    await worker.runUntilIdle();
+    expect(store.getJob(a.id)?.status).toBe("connected");
+  });
+
+  it("errors without retrying on an unclassified failure", async () => {
+    const { store, worker, log } = setup({ resolve: [{ ok: false, failure: "error" }] });
+    const a = store.enqueue({ query: "A" });
+    await worker.runUntilIdle();
+    expect(store.getJob(a.id)?.status).toBe("error");
+    expect(log.resolve).toBe(1);
+    expect(log.act).toBe(0);
+  });
+});
+
+describe("retry backoff", () => {
+  it.each(["timeout", "rate_limit"] as const)("requeues on %s at 15m, 1h, 4h, then errors", async (failure) => {
+    const fail = { ok: false, failure } as const;
+    const { store, worker, log, advance } = setup({ resolve: [fail, fail, fail, fail] });
+    const j = store.enqueue({ query: "A" });
+    for (const [waitMs, attempts] of [
+      [15 * 60_000, 1],
+      [60 * 60_000, 2],
+      [4 * 60 * 60_000, 3],
+    ] as const) {
+      await worker.runUntilIdle();
+      expect(store.getJob(j.id)?.status).toBe("queued");
+      expect(store.getJob(j.id)?.attempts).toBe(attempts);
+      advance(waitMs - 1);
+      await worker.runUntilIdle();
+      expect(store.getJob(j.id)?.attempts).toBe(attempts); // not yet due
+      advance(1);
+    }
+    await worker.runUntilIdle();
+    expect(store.getJob(j.id)?.status).toBe("error");
+    expect(log.resolve).toBe(4);
+    expect(log.notified.map((n) => n.status)).toEqual(["error"]);
+  });
+});
