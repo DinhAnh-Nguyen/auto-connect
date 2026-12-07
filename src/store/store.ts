@@ -23,6 +23,8 @@ export interface Job {
   createdAt: string;
   startedAt: string | null;
   pushedAt: string | null;
+  /** How many times the job has been requeued after a transient failure. */
+  attempts: number;
 }
 
 export interface EnqueueInput {
@@ -61,6 +63,8 @@ export interface Store {
   nextJob(): Job | undefined;
   /** Sets the status. "running" stamps startedAt; connected/pending count against today's cap. */
   setStatus(id: number, status: JobStatus, patch?: StatusPatch): void;
+  /** Puts the job back to queued, hidden from nextJob() until runAfter; increments attempts. */
+  requeue(id: number, runAfter: Date): void;
   /** Stamps the time the result push was sent. */
   markPushed(id: number): void;
   capUsedToday(): number;
@@ -84,6 +88,7 @@ interface JobRow {
   created_at: string;
   started_at: string | null;
   pushed_at: string | null;
+  attempts: number;
 }
 
 interface MetRow {
@@ -130,6 +135,7 @@ const toJob = (r: JobRow): Job => ({
   createdAt: r.created_at,
   startedAt: r.started_at,
   pushedAt: r.pushed_at,
+  attempts: r.attempts,
 });
 
 export function openStore(opts: OpenStoreOptions): Store {
@@ -145,6 +151,9 @@ export function openStore(opts: OpenStoreOptions): Store {
 
   const db = new DatabaseSync(opts.path);
   db.exec(SCHEMA);
+  const cols = db.prepare("PRAGMA table_info(jobs)").all() as { name: string }[];
+  if (!cols.some((c) => c.name === "run_after")) db.exec("ALTER TABLE jobs ADD COLUMN run_after TEXT");
+  if (!cols.some((c) => c.name === "attempts")) db.exec("ALTER TABLE jobs ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0");
 
   const getJob = (id: number): Job | undefined => {
     const row = db.prepare("SELECT * FROM jobs WHERE id = ?").get(id) as JobRow | undefined;
@@ -169,10 +178,16 @@ export function openStore(opts: OpenStoreOptions): Store {
     getJob,
     nextJob() {
       if (getMeta("paused") !== undefined) return undefined;
-      const row = db.prepare("SELECT * FROM jobs WHERE status = 'queued' ORDER BY id LIMIT 1").get() as
-        | JobRow
-        | undefined;
+      const row = db
+        .prepare("SELECT * FROM jobs WHERE status = 'queued' AND (run_after IS NULL OR run_after <= ?) ORDER BY id LIMIT 1")
+        .get(stamp()) as JobRow | undefined;
       return row && toJob(row);
+    },
+    requeue(id, runAfter) {
+      db.prepare("UPDATE jobs SET status = 'queued', run_after = ?, attempts = attempts + 1 WHERE id = ?").run(
+        runAfter.toISOString(),
+        id,
+      );
     },
     setStatus(id, status, patch = {}) {
       db.prepare(
