@@ -37,8 +37,12 @@ function main(): void {
     sender: adapter?.sender ?? { send: () => Promise.resolve() },
     ownerChatId: tg?.ownerChatId ?? "",
     dailyCap: cfg.dailyCap,
-    draftNote: async (job) => {
-      const res = await runner.draftNote({ query: job.query, ...chosenPerson(job) });
+    draftNote: async (job, instruction) => {
+      const res = await runner.draftNote({
+        query: job.query,
+        ...chosenPerson(job),
+        ...(instruction !== undefined && { instruction, previous: job.draftNote }),
+      });
       return res.ok ? res.value : null;
     },
   });
