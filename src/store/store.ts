@@ -1,0 +1,230 @@
+import { DatabaseSync } from "node:sqlite";
+
+export type JobStatus =
+  | "queued"
+  | "running"
+  | "connected"
+  | "already_connected"
+  | "pending"
+  | "needs_confirmation"
+  | "checkpoint"
+  | "cap_reached"
+  | "paused"
+  | "error";
+
+export interface Job {
+  id: number;
+  query: string;
+  note: string | null;
+  status: JobStatus;
+  confidence: number | null;
+  linkedinUrl: string | null;
+  candidates: unknown[] | null;
+  createdAt: string;
+  startedAt: string | null;
+  pushedAt: string | null;
+}
+
+export interface EnqueueInput {
+  query: string;
+  note?: string;
+  idempotencyKey?: string;
+}
+
+export interface StatusPatch {
+  confidence?: number;
+  linkedinUrl?: string;
+  candidates?: unknown[];
+}
+
+export interface MetEntry {
+  linkedinUrl: string;
+  name: string | null;
+  jobId: number;
+  status: JobStatus;
+  updatedAt: string;
+}
+
+export interface OpenStoreOptions {
+  /** SQLite file path, or ":memory:". */
+  path: string;
+  /** Injected clock, for tests. */
+  now?: () => Date;
+  /** IANA timezone defining "today" for the daily cap (the TIMEZONE env var). */
+  timeZone?: string;
+}
+
+export interface Store {
+  enqueue(input: EnqueueInput): Job;
+  getJob(id: number): Job | undefined;
+  /** Oldest queued job, or undefined when empty or paused. */
+  nextJob(): Job | undefined;
+  /** Sets the status. "running" stamps startedAt; connected/pending count against today's cap. */
+  setStatus(id: number, status: JobStatus, patch?: StatusPatch): void;
+  /** Stamps the time the result push was sent. */
+  markPushed(id: number): void;
+  capUsedToday(): number;
+  findMet(linkedinUrl: string): MetEntry | undefined;
+  recordMet(entry: Omit<MetEntry, "updatedAt">): void;
+  isPaused(): boolean;
+  pauseReason(): string | undefined;
+  pause(reason: string): void;
+  resume(): void;
+  close(): void;
+}
+
+interface JobRow {
+  id: number;
+  query: string;
+  note: string | null;
+  status: JobStatus;
+  confidence: number | null;
+  linkedin_url: string | null;
+  candidates: string | null;
+  created_at: string;
+  started_at: string | null;
+  pushed_at: string | null;
+}
+
+interface MetRow {
+  linkedin_url: string;
+  name: string | null;
+  job_id: number;
+  status: JobStatus;
+  updated_at: string;
+}
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS jobs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  query TEXT NOT NULL,
+  note TEXT,
+  status TEXT NOT NULL,
+  confidence REAL,
+  linkedin_url TEXT,
+  candidates TEXT,
+  idempotency_key TEXT UNIQUE,
+  created_at TEXT NOT NULL,
+  started_at TEXT,
+  pushed_at TEXT,
+  acted_day TEXT
+);
+CREATE TABLE IF NOT EXISTS met_log (
+  linkedin_url TEXT PRIMARY KEY,
+  name TEXT,
+  job_id INTEGER NOT NULL,
+  status TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+`;
+
+const toJob = (r: JobRow): Job => ({
+  id: r.id,
+  query: r.query,
+  note: r.note,
+  status: r.status,
+  confidence: r.confidence,
+  linkedinUrl: r.linkedin_url,
+  candidates: r.candidates === null ? null : (JSON.parse(r.candidates) as unknown[]),
+  createdAt: r.created_at,
+  startedAt: r.started_at,
+  pushedAt: r.pushed_at,
+});
+
+export function openStore(opts: OpenStoreOptions): Store {
+  const now = opts.now ?? (() => new Date());
+  const dayFmt = new Intl.DateTimeFormat("en-CA", {
+    timeZone: opts.timeZone ?? "UTC",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  });
+  const today = (): string => dayFmt.format(now());
+  const stamp = (): string => now().toISOString();
+
+  const db = new DatabaseSync(opts.path);
+  db.exec(SCHEMA);
+
+  const getJob = (id: number): Job | undefined => {
+    const row = db.prepare("SELECT * FROM jobs WHERE id = ?").get(id) as JobRow | undefined;
+    return row && toJob(row);
+  };
+  const getMeta = (key: string): string | undefined =>
+    (db.prepare("SELECT value FROM meta WHERE key = ?").get(key) as { value: string } | undefined)?.value;
+
+  return {
+    enqueue({ query, note, idempotencyKey }) {
+      if (idempotencyKey !== undefined) {
+        const existing = db.prepare("SELECT * FROM jobs WHERE idempotency_key = ?").get(idempotencyKey) as
+          | JobRow
+          | undefined;
+        if (existing) return toJob(existing);
+      }
+      const res = db
+        .prepare("INSERT INTO jobs (query, note, status, idempotency_key, created_at) VALUES (?, ?, 'queued', ?, ?)")
+        .run(query, note ?? null, idempotencyKey ?? null, stamp());
+      return getJob(Number(res.lastInsertRowid)) as Job;
+    },
+    getJob,
+    nextJob() {
+      if (getMeta("paused") !== undefined) return undefined;
+      const row = db.prepare("SELECT * FROM jobs WHERE status = 'queued' ORDER BY id LIMIT 1").get() as
+        | JobRow
+        | undefined;
+      return row && toJob(row);
+    },
+    setStatus(id, status, patch = {}) {
+      db.prepare(
+        `UPDATE jobs SET status = ?,
+           confidence = COALESCE(?, confidence),
+           linkedin_url = COALESCE(?, linkedin_url),
+           candidates = COALESCE(?, candidates),
+           started_at = CASE WHEN ? = 'running' AND started_at IS NULL THEN ? ELSE started_at END,
+           acted_day = CASE WHEN ? IN ('connected', 'pending') THEN ? ELSE acted_day END
+         WHERE id = ?`,
+      ).run(
+        status,
+        patch.confidence ?? null,
+        patch.linkedinUrl ?? null,
+        patch.candidates ? JSON.stringify(patch.candidates) : null,
+        status,
+        stamp(),
+        status,
+        today(),
+        id,
+      );
+    },
+    markPushed(id) {
+      db.prepare("UPDATE jobs SET pushed_at = ? WHERE id = ?").run(stamp(), id);
+    },
+    capUsedToday() {
+      const row = db.prepare("SELECT COUNT(*) AS n FROM jobs WHERE acted_day = ?").get(today()) as { n: number };
+      return row.n;
+    },
+    findMet(linkedinUrl) {
+      const r = db.prepare("SELECT * FROM met_log WHERE linkedin_url = ?").get(linkedinUrl) as MetRow | undefined;
+      return (
+        r && { linkedinUrl: r.linkedin_url, name: r.name, jobId: r.job_id, status: r.status, updatedAt: r.updated_at }
+      );
+    },
+    recordMet({ linkedinUrl, name, jobId, status }) {
+      db.prepare(
+        `INSERT INTO met_log (linkedin_url, name, job_id, status, updated_at) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(linkedin_url) DO UPDATE SET name = excluded.name, job_id = excluded.job_id,
+           status = excluded.status, updated_at = excluded.updated_at`,
+      ).run(linkedinUrl, name, jobId, status, stamp());
+    },
+    isPaused: () => getMeta("paused") !== undefined,
+    pauseReason: () => getMeta("paused"),
+    pause(reason) {
+      db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('paused', ?)").run(reason);
+    },
+    resume() {
+      db.prepare("DELETE FROM meta WHERE key = 'paused'").run();
+    },
+    close() {
+      db.close();
+    },
+  };
+}
