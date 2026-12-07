@@ -9,6 +9,7 @@ import { API_BILLING_VARS } from "../runner/claude.js";
  * Stable step names (the agent guide reuses this list). Later commands add steps, never rename these:
  *   doctor: node, git, claude-cli, billing-env, claude-answers, telegram-send, healthz, linkedin-login
  *   status: bot-running
+ *   setup: node, git, claude-cli, billing-env, telegram-token, telegram-message, linkedin-login, then the doctor steps (healthz left out) and ready
  * To add a command, write `async function runX(deps, opts): Promise<StepResult[]>` composed of the steps below.
  */
 export type StepStatus = "OK" | "NEED_HUMAN" | "FAIL";
@@ -34,7 +35,7 @@ export interface OpsDeps {
   /** Runs a program; rejects when it cannot be started (not installed). */
   run(cmd: string, args: string[]): Promise<CommandResult>;
   /** HTTP call (Telegram, /healthz); rejects on network failure. */
-  http(url: string, init?: { method: "POST"; headers: Record<string, string>; body: string }): Promise<{ ok: boolean }>;
+  http(url: string, init?: { method: "POST"; headers: Record<string, string>; body: string }): Promise<{ ok: boolean; json?: unknown }>;
   /** Checks LinkedIn login state in the bot's browser profile. Never searches, visits profiles or clicks. */
   linkedinProbe(): Promise<LoginState>;
   now(): Date;
@@ -58,23 +59,23 @@ async function tryRun(deps: OpsDeps, cmd: string, args: string[]): Promise<Comma
 
 const claudeBinary = (deps: OpsDeps): string => deps.env.CLAUDE_BIN ?? "claude";
 
-async function nodeStep(deps: OpsDeps): Promise<StepResult> {
+export async function nodeStep(deps: OpsDeps): Promise<StepResult> {
   const r = await tryRun(deps, "node", ["--version"]);
   const major = Number(/v?(\d+)/.exec(r?.stdout ?? "")?.[1] ?? 0);
   return major >= 22 ? ok("node") : fail("node", "Install Node.js 22 or newer from nodejs.org, then run doctor again.");
 }
 
-async function gitStep(deps: OpsDeps): Promise<StepResult> {
+export async function gitStep(deps: OpsDeps): Promise<StepResult> {
   const r = await tryRun(deps, "git", ["--version"]);
   return r?.code === 0 ? ok("git") : fail("git", "Install Git from git-scm.com, then run doctor again.");
 }
 
-async function claudeCliStep(deps: OpsDeps): Promise<StepResult> {
+export async function claudeCliStep(deps: OpsDeps): Promise<StepResult> {
   const r = await tryRun(deps, claudeBinary(deps), ["--version"]);
   return r?.code === 0 ? ok("claude-cli") : fail("claude-cli", "Install Claude Code from claude.com/claude-code, then run doctor again.");
 }
 
-function billingStep(deps: OpsDeps): StepResult {
+export function billingStep(deps: OpsDeps): StepResult {
   const set = API_BILLING_VARS.filter((name) => deps.env[name]);
   return set.length === 0
     ? ok("billing-env")

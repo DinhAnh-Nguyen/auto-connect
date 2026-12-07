@@ -1,4 +1,9 @@
 import { execFile } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { readFile, writeFile } from "node:fs/promises";
+import { createInterface } from "node:readline/promises";
+import { chromium } from "playwright-core";
+import { runSetup, parseSetupArgs, SETUP_HELP, type SetupDeps } from "./setup-engine.js";
 import { claudeArgs, ACT_TOOLS, claudeBin, claudeEnv } from "../runner/claude.js";
 import { formatStep, type CommandResult, type LoginState, type OpsDeps, type StepResult } from "./engine.js";
 
@@ -32,7 +37,13 @@ export function realDeps(): OpsDeps {
     run,
     http: async (url, init) => {
       const res = await fetch(url, init);
-      return { ok: res.ok };
+      let json: unknown;
+      try {
+        json = await res.json();
+      } catch {
+        json = undefined;
+      }
+      return { ok: res.ok, json };
     },
     linkedinProbe,
     now: () => new Date(),
@@ -42,6 +53,61 @@ export function realDeps(): OpsDeps {
 /** Thin wrapper shared by the npm entry points: run a command, print one line per step, exit non-zero on any non-OK. */
 export async function main(command: (deps: OpsDeps) => Promise<StepResult[]>): Promise<void> {
   const results = await command(realDeps());
+  for (const r of results) console.log(formatStep(r));
+  process.exitCode = results.every((r) => r.status === "OK") ? 0 : 1;
+}
+
+/** Visible login window in the bot's own profile. Only loads the login page and waits for the feed: no clicks, no typing, no searching. */
+async function linkedinLogin(timeoutMs: number): Promise<LoginState> {
+  const dir = process.env.BROWSER_PROFILE_DIR ?? "./.browser-profile";
+  const context = await chromium.launchPersistentContext(dir, { headless: false, channel: "chrome" });
+  try {
+    const page = context.pages()[0] ?? (await context.newPage());
+    await page.goto("https://www.linkedin.com/login");
+    await page.waitForURL(/linkedin\.com\/feed/, { timeout: timeoutMs });
+    return "logged_in";
+  } catch {
+    return "logged_out";
+  } finally {
+    await context.close();
+  }
+}
+
+export function realSetupDeps(): SetupDeps {
+  return {
+    ...realDeps(),
+    fs: {
+      read: async (p) => {
+        try {
+          return await readFile(p, "utf8");
+        } catch {
+          return null;
+        }
+      },
+      write: (p, c) => writeFile(p, c, "utf8"),
+    },
+    ask: async (q) => {
+      const rl = createInterface({ input: process.stdin, output: process.stdout });
+      try {
+        return await rl.question(q);
+      } finally {
+        rl.close();
+      }
+    },
+    sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+    randomToken: () => randomBytes(24).toString("hex"),
+    linkedinLogin,
+  };
+}
+
+/** Entry for `npm run setup`: prints NEED_HUMAN lines as they happen, then the final line per step. */
+export async function mainSetup(argv: string[]): Promise<void> {
+  const opts = parseSetupArgs(argv);
+  if (opts.help) {
+    console.log(SETUP_HELP);
+    return;
+  }
+  const results = await runSetup(realSetupDeps(), { ...opts, emit: (r) => { console.log(formatStep(r)); } });
   for (const r of results) console.log(formatStep(r));
   process.exitCode = results.every((r) => r.status === "OK") ? 0 : 1;
 }
