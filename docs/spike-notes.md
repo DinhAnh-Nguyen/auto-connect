@@ -26,7 +26,7 @@ _Fill in while running `spike-runbook.md`. Facts only; mark guesses as guesses._
 - Time / tokens: 15.5 s (21 s wall), ~$0.35, 414 output tokens.
 
 ## Act: Connect flow
-- Where the Connect button was (main / under More): main button (2nd-degree profile, 2026-12-07). Earlier, The 2026-12-07 target (SAIT student, given by URL) was already 1st-degree: "· 1st" badge, buttons Message + More, no Connect. Claude detected it and stopped without clicking (35 s random delay first).
+- Where the Connect button was (main / under More): main button (2nd-degree profile, 2026-12-07). Earlier, the 1st-degree target (SAIT student, given by URL) was already 1st-degree: "· 1st" badge, buttons Message + More, no Connect. Claude detected it and stopped without clicking (35 s random delay first).
 - Dialog steps seen ("Add a note" / "Send without a note" / email prompt): Connect opened a dialog titled "Add a note to your invitation?" (Add a note / Send without a note / Dismiss). After "Send without a note" the dialog closed, with no email prompt. The button became "Pending" (aria: "Pending, click to withdraw invitation sent to …").
 - Final state reported vs. seen on phone: run 1, "already connected", matched the page. Run 2, "Pending": confirmed on phone under My Network → Sent (2026-12-07).
 - Time / tokens: run 1 22.7 s, ~$0.42; run 2 (real connect) 45.4 s (51 s wall), ~$0.50.
