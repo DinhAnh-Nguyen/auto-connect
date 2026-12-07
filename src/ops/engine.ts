@@ -10,6 +10,7 @@ import { API_BILLING_VARS } from "../runner/claude.js";
  *   doctor: node, git, claude-cli, billing-env, claude-answers, telegram-send, healthz, linkedin-login
  *   status: bot-running
  *   setup: node, git, claude-cli, billing-env, telegram-token, telegram-message, linkedin-login, then the doctor steps (healthz left out) and ready
+ *   service (see service.ts): autostart, start, stop, git-pull, npm-ci
  * To add a command, write `async function runX(deps, opts): Promise<StepResult[]>` composed of the steps below.
  */
 export type StepStatus = "OK" | "NEED_HUMAN" | "FAIL";
@@ -111,7 +112,7 @@ export function healthUrl(env: OpsDeps["env"]): string {
   return `http://127.0.0.1:${env.PORT ?? "8787"}/healthz`;
 }
 
-async function isRunning(deps: OpsDeps): Promise<boolean> {
+export async function isRunning(deps: OpsDeps): Promise<boolean> {
   try {
     return (await deps.http(healthUrl(deps.env))).ok;
   } catch {

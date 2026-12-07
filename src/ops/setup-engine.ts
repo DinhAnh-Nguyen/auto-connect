@@ -8,13 +8,12 @@ import {
   ok,
   runDoctor,
   type LoginState,
-  type OpsDeps,
   type StepResult,
 } from "./engine.js";
+import { registerAutostart, startBot, type ServiceDeps } from "./service.js";
 
 /** Deps for setup: the doctor deps plus a file system, prompts, a clock sleeper and the LinkedIn login window. */
-export interface SetupDeps extends OpsDeps {
-  fs: { read(path: string): Promise<string | null>; write(path: string, content: string): Promise<void> };
+export interface SetupDeps extends ServiceDeps {
   /** Asks the person one question (interactive mode only). */
   ask(question: string): Promise<string>;
   sleep(ms: number): Promise<void>;
@@ -30,7 +29,7 @@ export interface SetupOptions {
   telegramToken?: string | undefined;
   yes: boolean;
   help?: boolean;
-  /** Accepted now, acted on by the auto-start ticket. */
+  /** Start the bot at login (default yes). */
   autostart?: "yes" | "no" | undefined;
   /** Called as soon as a step needs the person, before the engine waits. */
   emit?: (r: StepResult) => void;
@@ -41,7 +40,7 @@ export const SETUP_HELP = `Set up auto-connect on this computer. Agents: the own
 Usage: npm run setup -- [options]
   --telegram-token <token>  Bot token from @BotFather (otherwise setup asks for it)
   --yes                     Do not ask questions; stop with NEED_HUMAN where a person is needed
-  --autostart yes|no        Start the bot at login (handled by a later step)
+  --autostart yes|no        Start the bot at login and now (default yes)
   --help                    Show this text
 
 Output is one line per step: OK <step>, NEED_HUMAN <step>: <instruction>, FAIL <step>: <fix>.
@@ -191,10 +190,20 @@ export async function runSetup(deps: SetupDeps, opts: SetupOptions): Promise<Ste
     results.push(ok("linkedin-login"));
   }
 
-  // Final doctor checks against the new .env. The bot is not started by setup, so healthz is left out.
+  // Auto-start at login (default yes), then start the bot now so the final doctor pass can check healthz.
+  // With --autostart no setup leaves the bot stopped, so healthz is left out of the final pass.
+  const autostart = opts.autostart !== "no";
+  if (autostart) {
+    for (const step of [await registerAutostart(deps), await startBot(deps)]) {
+      if (step.status !== "OK") return stop(step);
+      results.push(step);
+    }
+  }
+
+  // Final doctor checks against the new .env.
   const env = { ...deps.env, ...parseEnv(envText) };
   const done = new Set(results.map((r) => r.step));
-  const doctor = (await runDoctor({ ...deps, env })).filter((r) => r.step !== "healthz" && !(done.has(r.step) && r.status === "OK"));
+  const doctor = (await runDoctor({ ...deps, env })).filter((r) => (autostart || r.step !== "healthz") && !(done.has(r.step) && r.status === "OK"));
   const bad = doctor.find((r) => r.status !== "OK");
   results.push(...doctor);
   if (bad) return results;

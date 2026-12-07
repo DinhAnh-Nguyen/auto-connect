@@ -1,6 +1,10 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { readFile, writeFile } from "node:fs/promises";
+import { closeSync, openSync } from "node:fs";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { homedir, platform } from "node:os";
+import { dirname } from "node:path";
+import type { ServiceDeps } from "./service.js";
 import { createInterface } from "node:readline/promises";
 import { chromium } from "playwright-core";
 import { runSetup, parseSetupArgs, SETUP_HELP, type SetupDeps } from "./setup-engine.js";
@@ -73,9 +77,21 @@ async function linkedinLogin(timeoutMs: number): Promise<LoginState> {
   }
 }
 
-export function realSetupDeps(): SetupDeps {
+/** Runs a program in the background (own process, output to logFile) that outlives this command. */
+function spawnDetached(cmd: string, args: string[], opts: { cwd: string; logFile: string }): Promise<number> {
+  const out = openSync(opts.logFile, "a");
+  const child = spawn(cmd, args, { cwd: opts.cwd, detached: true, stdio: ["ignore", out, out], windowsHide: true, shell: platform() === "win32" });
+  closeSync(out);
+  child.unref();
+  return Promise.resolve(child.pid ?? 0);
+}
+
+export function realServiceDeps(): ServiceDeps {
   return {
     ...realDeps(),
+    platform: platform(),
+    repoDir: process.cwd(),
+    homeDir: homedir(),
     fs: {
       read: async (p) => {
         try {
@@ -84,8 +100,27 @@ export function realSetupDeps(): SetupDeps {
           return null;
         }
       },
-      write: (p, c) => writeFile(p, c, "utf8"),
+      write: async (p, c) => {
+        await mkdir(dirname(p), { recursive: true });
+        await writeFile(p, c, "utf8");
+      },
+      remove: (p) => rm(p, { force: true }),
     },
+    spawnDetached,
+    sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+  };
+}
+
+/** Like `main`, for commands that start, stop or register things. */
+export async function mainService(command: (deps: ServiceDeps) => Promise<StepResult[]>): Promise<void> {
+  const results = await command(realServiceDeps());
+  for (const r of results) console.log(formatStep(r));
+  process.exitCode = results.every((r) => r.status === "OK") ? 0 : 1;
+}
+
+export function realSetupDeps(): SetupDeps {
+  return {
+    ...realServiceDeps(),
     ask: async (q) => {
       const rl = createInterface({ input: process.stdin, output: process.stdout });
       try {
