@@ -21,7 +21,14 @@ export interface Runner {
    */
   searchLinkedIn(job: Pick<Job, "query" | "note">): Promise<RunnerResult<SearchOutcome>>;
   /** Drafts a short invitation note (no tools) for the owner to approve; never sent without approval. */
-  draftNote(input: { query: string; name: string; title: string | null }): Promise<RunnerResult<string>>;
+  draftNote(input: {
+    query: string;
+    name: string;
+    title: string | null;
+    /** The owner's edit instruction ("instead, just say ...") and the draft it applies to. */
+    instruction?: string;
+    previous?: string | null;
+  }): Promise<RunnerResult<string>>;
   /** Opens the profile with Playwright MCP and clicks Connect, adding the note only if given. */
   act(input: { linkedinUrl: string; note: string | null }): Promise<RunnerResult<ActOutcome>>;
 }

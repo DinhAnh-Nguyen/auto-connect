@@ -10,7 +10,7 @@ export interface ChannelOptions {
   ownerChatId: string;
   dailyCap: number;
   /** Drafts an invitation note for a needs_note job; null when drafting failed. */
-  draftNote?: (job: Job) => Promise<string | null>;
+  draftNote?: (job: Job, instruction?: string) => Promise<string | null>;
   now?: () => Date;
 }
 
@@ -21,6 +21,13 @@ const FRENCH = /(^|\s)(connecte[rz]?|avec|bonjour|salut|merci|svp|s'il|rencontr\
 
 /** A message that starts like a new request is never taken as the answer to an open question. */
 const NEW_REQUEST = /^\W*(?:(?:hi|hey|hello|bonjour|salut)\b\W*)?(?:(?:could|can|would) you\s+|please\s+)?(?:connect me (?:with|to)|add|find|connecte[rz]?-moi avec|ajoute|trouve)\b/i;
+
+/** A reply to the note question that asks for a change rather than giving the note itself. */
+const NOTE_INSTRUCTION =
+  /^\W*(?:instead|rather|make it|change|rewrite|redo|shorter|longer|more |less |add |remove |mention|don'?t |just say|say |use |plutôt|au lieu|rends|réécris|plus court|dis )/i;
+
+/** LinkedIn's note limit on free accounts. */
+const NOTE_MAX = 200;
 
 export function detectLang(text: string): Lang {
   return FRENCH.test(text) ? "fr" : "en";
@@ -35,6 +42,27 @@ export function createChannel(opts: ChannelOptions): Channel {
   const { store, sender, ownerChatId } = opts;
   const now = opts.now ?? (() => new Date());
 
+  /** Drafts a note (optionally from an edit instruction) and shows it for approval; stays quiet if the job moved on. */
+  const draftAndShow = async (job: Job, instruction?: string): Promise<void> => {
+    await sender.send(draftReply(job, job.lang, "drafting"));
+    const text = opts.draftNote ? await opts.draftNote(job, instruction) : null;
+    if (text) store.setDraft(job.id, text);
+    const latest = store.getJob(job.id) ?? job;
+    if (latest.status !== "needs_note") return;
+    await sender.send(draftReply(latest, job.lang, text ? "shown" : "failed"));
+  };
+
+  /** The owner typed a reply to the note question: an edit instruction gets a new draft, anything else is shown back verbatim. */
+  const proposeNote = async (job: Job, reply: string): Promise<void> => {
+    if (NOTE_INSTRUCTION.test(reply) && opts.draftNote) return draftAndShow(job, reply);
+    if (reply.length > NOTE_MAX) {
+      await sender.send(draftReply(job, job.lang, "too_long", reply.length));
+      return;
+    }
+    store.setDraft(job.id, reply);
+    await sender.send(draftReply(store.getJob(job.id) ?? job, job.lang, "typed"));
+  };
+
   const channel: Channel = {
     async handleMessage(msg: Inbound) {
       if (msg.chatId !== ownerChatId) return;
@@ -45,10 +73,12 @@ export function createChannel(opts: ChannelOptions): Channel {
 
       // The bot asked a follow-up question in the last 30 min: this message answers it.
       const open = store.openQuestion();
-      if (open && !NEW_REQUEST.test(query)) {
+      // While a note is pending, an edit instruction ("add that we met...") answers it even if it starts like a request.
+      const editsNote = open?.status === "needs_note" && NOTE_INSTRUCTION.test(query);
+      if (open && (editsNote || !NEW_REQUEST.test(query))) {
         if (open.status === "needs_note") {
-          store.setNote(open.id, query);
-          await sender.send(followUpReply(store.getJob(open.id) ?? open, open.lang, "note"));
+          // A typed note is never sent straight away: it is shown back for a Send this tap (ADR-0014).
+          await proposeNote(open, query);
         } else if (link) {
           store.confirm(open.id, toHttps(link));
           await sender.send(ackReply(open, open.lang, store.queuedAhead(open.id), true));
@@ -92,13 +122,7 @@ export function createChannel(opts: ChannelOptions): Channel {
           await sender.send(followUpReply({ ...job, note: job.draftNote }, job.lang, "note"));
           return;
         }
-        await sender.send(draftReply(job, job.lang, "drafting"));
-        const text = opts.draftNote ? await opts.draftNote(job) : null;
-        if (text) store.setDraft(job.id, text);
-        const latest = store.getJob(job.id) ?? job;
-        // The owner answered with their own note while the draft was being written: stay quiet.
-        if (latest.status !== "needs_note") return;
-        await sender.send(draftReply(latest, job.lang, text ? "shown" : "failed"));
+        await draftAndShow(job);
         return;
       }
       const skip = /^nonote:(\d+)$/.exec(tap.data);

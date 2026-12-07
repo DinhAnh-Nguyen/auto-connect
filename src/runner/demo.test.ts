@@ -12,3 +12,10 @@ describe("demo runner", () => {
     expect(await runner.act({ linkedinUrl: "x", note: null })).toEqual({ ok: true, value: "connected" });
   });
 });
+
+describe("demo draft", () => {
+  it("follows a 'just say' instruction word for word", async () => {
+    const res = await createDemoRunner(0).draftNote({ query: "q", name: "Jane Doe", title: null, instruction: "Instead, just say Hi Jane!" });
+    expect(res).toEqual({ ok: true, value: "Hi Jane!" });
+  });
+});

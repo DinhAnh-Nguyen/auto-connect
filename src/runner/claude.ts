@@ -72,11 +72,21 @@ export function parseSearchReply(text: string): SearchOutcome {
 /** LinkedIn caps invitation notes at 200 characters on free accounts. */
 export const NOTE_MAX = 200;
 
-const DRAFT_PROMPT = (query: string, name: string, title: string | null): string =>
+const DRAFT_PROMPT = (
+  query: string,
+  name: string,
+  title: string | null,
+  instruction?: string,
+  previous?: string | null,
+): string =>
   `Write a LinkedIn connection note from me to ${name}${title ? ` (${title})` : ""}. Use only what my request says ` +
   `about how we met; do not invent details. Friendly, first person, no hashtags or emojis, in the language of the request, ` +
   `at most ${String(NOTE_MAX)} characters. Do not use any tools. Reply with the note text only.\n` +
-  `My request: ${query}`;
+  `My request: ${query}` +
+  (previous ? `\nPrevious draft: ${previous}` : "") +
+  (instruction
+    ? `\nMy instruction for the note: ${instruction}\nFollow it exactly. If it gives the exact wording, use that wording and nothing else.`
+    : "");
 
 /** Strips quotes Claude may wrap around the note and cuts it to NOTE_MAX at a word boundary. */
 export function cleanNote(text: string): string {
@@ -92,7 +102,10 @@ const ACT_PROMPT = (url: string, note: string | null): string =>
   `do not click anything and reply CHECKPOINT. If the profile shows a "1st" badge or has no Connect button because ` +
   `you are already connected, do not click and reply ALREADY_CONNECTED. If it shows Pending, reply PENDING. ` +
   `Otherwise click Connect (it may be under More), ` +
-  (note ? `choose "Add a note" and enter: ${note}` : `choose "Send without a note"`) +
+  (note
+    ? `choose "Add a note" and type the note between <note> tags exactly, character for character. ` +
+      `It is final and approved: do not edit, shorten or reinterpret it. <note>${note}</note>`
+    : `choose "Send without a note"`) +
   `, send it, and reply CONNECTED once the button shows Pending. Reply with exactly one of ` +
   `CONNECTED, PENDING, ALREADY_CONNECTED, CHECKPOINT.`;
 
@@ -157,8 +170,8 @@ export function createClaudeRunner(timeoutMs = CLAUDE_TIMEOUT_MS): Runner {
       if (!res.ok) return res;
       return { ok: true, value: parseSearchReply(res.value) };
     },
-    async draftNote({ query, name, title }) {
-      const res = await runClaude(DRAFT_PROMPT(query, name, title), "", 60_000);
+    async draftNote({ query, name, title, instruction, previous }) {
+      const res = await runClaude(DRAFT_PROMPT(query, name, title, instruction, previous), "", 60_000);
       if (!res.ok) return res;
       const note = cleanNote(res.value);
       return note ? { ok: true, value: note } : { ok: false, failure: "error" };

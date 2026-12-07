@@ -39,6 +39,9 @@ const T = {
     drafting: "Drafting a note...",
     draftShown: (d: string) => `Here's a draft (${String(d.length)}/200):\n\n${d}\n\nTap Send this, or reply with your own note.`,
     useDraft: "Send this",
+    draftAgain: "Draft again",
+    confirmTyped: (d: string) => `I'll send this note (${String(d.length)}/200):\n\n${d}\n\nTap Send this, or reply to change it.`,
+    tooLong: (n: number) => `That note is ${String(n)} characters; LinkedIn allows 200. Reply with a shorter one, or tap Draft again.`,
     draftFailed: "I couldn't draft a note right now. Reply with your own, or tap Send without note.",
     connectedTo: (who: string, u: string) => `Done! Invitation sent to ${who}: ${u}`,
     queued: (id: number) => `Queued (#${String(id)}).`,
@@ -71,6 +74,9 @@ const T = {
     drafting: "Je rédige une note...",
     draftShown: (d: string) => `Voici un brouillon (${String(d.length)}/200) :\n\n${d}\n\nTouchez Envoyer celle-ci, ou répondez avec votre propre note.`,
     useDraft: "Envoyer celle-ci",
+    draftAgain: "Rédiger à nouveau",
+    confirmTyped: (d: string) => `J'enverrai cette note (${String(d.length)}/200) :\n\n${d}\n\nTouchez Envoyer celle-ci, ou répondez pour la modifier.`,
+    tooLong: (n: number) => `Cette note fait ${String(n)} caractères ; LinkedIn en autorise 200. Répondez avec une note plus courte, ou touchez Rédiger à nouveau.`,
     draftFailed: "Je n'ai pas pu rédiger de note pour l'instant. Répondez avec la vôtre, ou touchez Envoyer sans note.",
     connectedTo: (who: string, u: string) => `C'est fait ! Invitation envoyée à ${who} : ${u}`,
     queued: (id: number) => `En file d'attente (#${String(id)}).`,
@@ -113,15 +119,24 @@ export function followUpReply(job: Job, lang: Lang, kind: "details" | "note"): R
 }
 
 /** Replies for the "Draft one for me" button: in progress, the draft to approve, or a failure. */
-export function draftReply(job: Job, lang: Lang, state: "drafting" | "shown" | "failed"): Reply {
+export function draftReply(
+  job: Job,
+  lang: Lang,
+  state: "drafting" | "shown" | "typed" | "failed" | "too_long",
+  length = 0,
+): Reply {
   const t = T[lang];
   if (state === "drafting") return { text: t.drafting, urgent: false, buttons: [] };
+  const again = { label: t.draftAgain, data: `draft:${String(job.id)}` };
+  const none = { label: t.noNote, data: `nonote:${String(job.id)}` };
+  if (state === "too_long") return { text: t.tooLong(length), urgent: false, buttons: [again, none] };
   if (state === "failed" || !job.draftNote) return { text: t.draftFailed, urgent: false, buttons: [] };
   return {
-    text: t.draftShown(job.draftNote),
+    text: state === "typed" ? t.confirmTyped(job.draftNote) : t.draftShown(job.draftNote),
     urgent: false,
     buttons: [
       { label: t.useDraft, data: `usedraft:${String(job.id)}` },
+      again,
       { label: t.noNote, data: `nonote:${String(job.id)}` },
     ],
   };

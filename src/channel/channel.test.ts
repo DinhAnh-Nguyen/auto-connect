@@ -160,13 +160,24 @@ describe("follow-up questions", () => {
     expect(sent[1]?.text).toBe("On it! Looking for Kevin Tran now. 1 request ahead of yours, so give me about 3 min.");
   });
 
-  it("asks for a note before connecting; a reply becomes the note and requeues the job", async () => {
+  it("asks for a note; a typed note is shown back and only sent after Send this", async () => {
     const { store, sent, channel } = await asked("needs_note");
     expect(sent.at(-1)?.text).toContain("Found Jane Doe (Student at SAIT)");
     expect(sent.at(-1)?.buttons.map((b) => b.data)).toEqual(["draft:1", "nonote:1"]);
     await channel.handleMessage(msg("Great meeting you at the hackathon!", "42", "2"));
+    expect(store.getJob(1)).toMatchObject({ status: "needs_note", note: null, draftNote: "Great meeting you at the hackathon!" });
+    expect(sent.at(-1)?.text).toContain("I'll send this note (35/200)");
+    expect(sent.at(-1)?.buttons.map((b) => b.data)).toEqual(["usedraft:1", "draft:1", "nonote:1"]);
+    await channel.handleTap({ chatId: "42", data: "usedraft:1" });
     expect(store.getJob(1)).toMatchObject({ status: "queued", note: "Great meeting you at the hackathon!" });
     expect(sent.at(-1)?.text).toBe("Got it! Sending the invite with your note now.");
+  });
+
+  it("a typed note over 200 characters is refused, not stored", async () => {
+    const { store, sent, channel } = await asked("needs_note");
+    await channel.handleMessage(msg("x".repeat(201), "42", "2"));
+    expect(store.getJob(1)).toMatchObject({ status: "needs_note", draftNote: null });
+    expect(sent.at(-1)?.text).toContain("201 characters");
   });
 
   it("the Send without note button queues it with an empty note", async () => {
@@ -199,7 +210,7 @@ describe("review fixes", () => {
     s.store.setStatus(1, "needs_note", { linkedinUrl: "https://www.linkedin.com/in/jane/" });
     s.store.markPushed(1);
     await s.channel.handleMessage(msg("Hi Jane, would love to connect after the meetup", "42", "2"));
-    expect(s.store.getJob(1)).toMatchObject({ status: "queued", note: "Hi Jane, would love to connect after the meetup" });
+    expect(s.store.getJob(1)).toMatchObject({ status: "needs_note", draftNote: "Hi Jane, would love to connect after the meetup" });
     expect(s.store.getJob(2)).toBeUndefined();
   });
 
@@ -217,16 +228,17 @@ describe("draft a note", () => {
     const store = openStore({ path: ":memory:" });
     const sent: Reply[] = [];
     const seen: Job[] = [];
+    const asks: (string | undefined)[] = [];
     const channel = createChannel({
       store,
       sender: { send: (r) => { sent.push(r); return Promise.resolve(); } },
       ownerChatId: "42",
       dailyCap: 5,
-      draftNote: (job) => { seen.push(job); return Promise.resolve(draft); },
+      draftNote: (job, instruction) => { seen.push(job); asks.push(instruction); return Promise.resolve(draft); },
     });
     await channel.handleMessage(msg("connect me with Jane Doe, we met at the hackathon"));
     store.setStatus(1, "needs_note", { linkedinUrl: "https://example.com/in/jane-doe" });
-    return { store, sent, channel, seen };
+    return { store, sent, channel, seen, asks };
   }
 
   it("drafts a note, shows it with Send this, and sends it only after approval", async () => {
@@ -235,19 +247,38 @@ describe("draft a note", () => {
     expect(seen).toHaveLength(1);
     expect(sent.at(-2)?.text).toBe("Drafting a note...");
     expect(sent.at(-1)?.text).toContain("Hi Jane, great meeting you at the hackathon!");
-    expect(sent.at(-1)?.buttons.map((b) => b.data)).toEqual(["usedraft:1", "nonote:1"]);
+    expect(sent.at(-1)?.buttons.map((b) => b.data)).toEqual(["usedraft:1", "draft:1", "nonote:1"]);
     expect(store.getJob(1)).toMatchObject({ status: "needs_note", note: null });
 
     await channel.handleTap({ chatId: "42", data: "usedraft:1" });
     expect(store.getJob(1)).toMatchObject({ status: "queued", note: "Hi Jane, great meeting you at the hackathon!" });
   });
 
-  it("a reply after the draft replaces it with the owner's own note", async () => {
+  it("a typed note after a draft replaces the draft but still waits for Send this", async () => {
     const { store, channel } = await noteAsked("Hi Jane!");
     await channel.handleTap({ chatId: "42", data: "draft:1" });
     store.markPushed(1);
     await channel.handleMessage(msg("Hey Jane, loved your demo!", "42", "2"));
-    expect(store.getJob(1)).toMatchObject({ status: "queued", note: "Hey Jane, loved your demo!" });
+    expect(store.getJob(1)).toMatchObject({ status: "needs_note", note: null, draftNote: "Hey Jane, loved your demo!" });
+  });
+
+  it("'add that we met...' edits the pending note instead of starting a new request", async () => {
+    const { store, channel, asks } = await noteAsked("Hi Jane, we met at the hackathon!");
+    store.markPushed(1);
+    await channel.handleMessage(msg("add that we met at the hackathon", "42", "2"));
+    expect(asks).toEqual(["add that we met at the hackathon"]);
+    expect(store.getJob(2)).toBeUndefined();
+  });
+
+  it("an edit instruction becomes a new draft for approval, not the note itself", async () => {
+    const { store, sent, channel, asks } = await noteAsked("Hi Saran, it's Daniel. Let's stay in touch!");
+    store.setDraft(1, "Hi Saran, we met at a hackathon...");
+    store.markPushed(1);
+    const instruction = "Instead of that, just say Hi Saran, it's Daniel. Let's stay in touch!";
+    await channel.handleMessage(msg(instruction, "42", "2"));
+    expect(asks).toEqual([instruction]);
+    expect(store.getJob(1)).toMatchObject({ status: "needs_note", note: null, draftNote: "Hi Saran, it's Daniel. Let's stay in touch!" });
+    expect(sent.at(-1)?.text).toContain("Here's a draft");
   });
 
   it("says so when drafting fails and leaves the job waiting", async () => {
