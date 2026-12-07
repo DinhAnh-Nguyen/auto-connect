@@ -9,6 +9,8 @@ export interface ChannelOptions {
   sender: Sender;
   ownerChatId: string;
   dailyCap: number;
+  /** Shown by /status; defaults to 0. */
+  searchCap?: number;
   /** Drafts an invitation note for a needs_note job; null when drafting failed. */
   draftNote?: (job: Job, instruction?: string) => Promise<string | null>;
   now?: () => Date;
@@ -38,6 +40,11 @@ const USAGE: Record<Lang, string> = {
   fr: "Dites-moi avec qui vous connecter sur LinkedIn : son nom, et où la personne travaille ou où vous vous êtes rencontrés.",
 };
 
+const HELP: Record<Lang, string> = {
+  en: "Send me a request and I'll connect you on LinkedIn. Examples:\n- Connect me with Jane Doe, a SAIT student I met at a hackathon\n- Add https://www.linkedin.com/in/jane-doe\n\nCommands: /status shows the queue, /resume restarts it after a pause.",
+  fr: "Envoyez-moi une demande et je vous connecte sur LinkedIn. Exemples :\n- Connecte-moi avec Jane Doe, étudiante au SAIT rencontrée à un hackathon\n- Ajoute https://www.linkedin.com/in/jane-doe\n\nCommandes : /status montre la file, /resume la relance après une pause.",
+};
+
 export function createChannel(opts: ChannelOptions): Channel {
   const { store, sender, ownerChatId } = opts;
   const now = opts.now ?? (() => new Date());
@@ -63,11 +70,31 @@ export function createChannel(opts: ChannelOptions): Channel {
     await sender.send(draftReply(store.getJob(job.id) ?? job, job.lang, "typed"));
   };
 
+  /** Owner commands never create jobs and never answer an open question. Replies use the language of the last request. */
+  const runCommand = async (command: string, lang: Lang): Promise<void> => {
+    const say = (text: string): Promise<void> => sender.send({ text, urgent: false, buttons: [] });
+    if (command === "help" || command === "aide") return say(HELP[command === "aide" ? "fr" : lang]);
+    if (command === "resume") {
+      if (!store.isPaused()) return say(lang === "fr" ? "La file n'était pas en pause." : "The queue wasn't paused.");
+      store.resume();
+      return say(lang === "fr" ? "Reprise. La file tourne à nouveau." : "Resumed. The queue is running again.");
+    }
+    const reason = store.pauseReason();
+    const state = store.isPaused() ? `Paused: ${reason ?? "unknown"}.` : "Running.";
+    const counts = `Connections today: ${String(store.capUsedToday())}/${String(opts.dailyCap)}\nSearches today: ${String(store.searchesToday())}/${String(opts.searchCap ?? 0)}\nQueued: ${String(store.queuedCount())}`;
+    return say(`${state}\n${counts}`);
+  };
+
   const channel: Channel = {
     async handleMessage(msg: Inbound) {
       if (msg.chatId !== ownerChatId) return;
       const query = msg.text.trim();
       const lang = detectLang(query);
+      const command = /^\/(resume|status|help|aide)(?:@\w+)?\s*$/i.exec(query)?.[1]?.toLowerCase();
+      if (command) {
+        await runCommand(command, store.lastJob()?.lang ?? "en");
+        return;
+      }
       const link = PROFILE_URL.exec(query)?.[0];
       const toHttps = (u: string): string => u.replace(/^http:/, "https:").replace(/\/?$/, "/");
 
