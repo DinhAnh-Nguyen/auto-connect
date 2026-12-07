@@ -1,0 +1,91 @@
+import { mkdirSync } from "node:fs";
+import { createServer } from "node:http";
+import { dirname } from "node:path";
+import { createApiHandler } from "./api/api.js";
+import { createChannel } from "./channel/channel.js";
+import { loadTelegramConfig } from "./channel/config.js";
+import { createTelegramAdapter } from "./channel/telegram.js";
+import { loadConfig } from "./config.js";
+import { confirmJob } from "./jobs/confirm.js";
+import { createClaudeRunner } from "./runner/claude.js";
+import { openStore } from "./store/store.js";
+import { createWorker, humanDelay } from "./worker/worker.js";
+
+const WEEK_MS = 7 * 24 * 60 * 60_000;
+
+function main(): void {
+  const cfg = loadConfig(process.env);
+  if (cfg.dbPath !== ":memory:") mkdirSync(dirname(cfg.dbPath), { recursive: true });
+  const store = openStore({ path: cfg.dbPath, timeZone: cfg.timeZone });
+  const abort = new AbortController();
+
+  // Telegram is optional: without its env vars the API and worker still run, with a silent channel.
+  const useTelegram = Boolean(process.env.TELEGRAM_BOT_TOKEN) && Boolean(process.env.TELEGRAM_OWNER_CHAT_ID);
+  const tg = useTelegram ? loadTelegramConfig(process.env) : undefined;
+  const adapter = tg && createTelegramAdapter(tg);
+  const channel = createChannel({
+    store,
+    sender: adapter?.sender ?? { send: () => Promise.resolve() },
+    ownerChatId: tg?.ownerChatId ?? "",
+    dailyCap: cfg.dailyCap,
+  });
+  channel.onConfirm = (jobId, linkedinUrl) => {
+    confirmJob(store, jobId, linkedinUrl);
+  };
+
+  const worker = createWorker({
+    store,
+    runner: createClaudeRunner(),
+    reporter: { notify: (job) => channel.report(job) },
+    delay: humanDelay,
+    threshold: cfg.threshold,
+    dailyCap: cfg.dailyCap,
+  });
+
+  const server = createServer(createApiHandler({ store, authToken: cfg.authToken }));
+  server.listen(cfg.port, () => {
+    console.log(`auto-connect listening on :${String(cfg.port)}`);
+  });
+
+  let working = false;
+  const tick = setInterval(() => {
+    if (working) return;
+    working = true;
+    worker
+      .runUntilIdle()
+      .catch((e: unknown) => {
+        console.error("worker error", e);
+      })
+      .finally(() => {
+        working = false;
+      });
+  }, cfg.pollIntervalMs);
+
+  const summary = setInterval(() => {
+    channel.sendWeeklySummary().catch((e: unknown) => {
+      console.error("weekly summary failed", e);
+    });
+  }, WEEK_MS);
+
+  if (adapter) {
+    void adapter.run({ onMessage: (m) => channel.handleMessage(m), onTap: (t) => channel.handleTap(t) }, abort.signal);
+  }
+
+  const stop = (): void => {
+    abort.abort();
+    clearInterval(tick);
+    clearInterval(summary);
+    server.close();
+    store.close();
+    process.exit(0);
+  };
+  process.on("SIGINT", stop);
+  process.on("SIGTERM", stop);
+}
+
+try {
+  main();
+} catch (e) {
+  console.error(e);
+  process.exit(1);
+}

@@ -67,6 +67,8 @@ export interface Store {
   setStatus(id: number, status: JobStatus, patch?: StatusPatch): void;
   /** Puts the job back to queued, hidden from nextJob() until runAfter; increments attempts. */
   requeue(id: number, runAfter: Date): void;
+  /** Re-queues a needs_confirmation job with a chosen linkedinUrl; the worker then skips Resolve. */
+  confirm(id: number, linkedinUrl: string): void;
   /** Stamps the time the result push was sent. */
   markPushed(id: number): void;
   capUsedToday(): number;
@@ -215,6 +217,11 @@ export function openStore(opts: OpenStoreOptions): Store {
         today(),
         id,
       );
+    },
+    confirm(id, linkedinUrl) {
+      db.prepare(
+        "UPDATE jobs SET status = 'queued', linkedin_url = ?, run_after = NULL WHERE id = ? AND status = 'needs_confirmation'",
+      ).run(linkedinUrl, id);
     },
     markPushed(id) {
       db.prepare("UPDATE jobs SET pushed_at = ? WHERE id = ?").run(stamp(), id);

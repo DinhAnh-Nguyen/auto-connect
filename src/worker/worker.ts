@@ -1,6 +1,6 @@
 import { decide, parseResolveOutput } from "../resolve/index.js";
 import type { ActOutcome, Reporter, Runner, RunnerFailure } from "../runner/types.js";
-import type { JobStatus, Store } from "../store/store.js";
+import type { Job, JobStatus, Store } from "../store/store.js";
 
 /** Retry delays after a timeout or rate limit; once exhausted the job errors. */
 export const BACKOFF_MS = [15 * 60_000, 60 * 60_000, 4 * 60 * 60_000] as const;
@@ -63,8 +63,16 @@ export function createWorker(deps: WorkerDeps): Worker {
     store.requeue(id, new Date(now().getTime() + wait));
   };
 
-  const runJob = async (id: number, query: string, note: string | null): Promise<void> => {
+  const runJob = async (job: Job): Promise<void> => {
+    const { id, query, note } = job;
     store.setStatus(id, "running");
+    if (job.linkedinUrl !== null) {
+      // Confirmed by the owner: skip Resolve, keep dedupe, cap, delay and checkpoint.
+      const name = (job.candidates as { name?: string; linkedinUrl?: string }[] | null)?.find(
+        (c) => c.linkedinUrl === job.linkedinUrl,
+      )?.name;
+      return act(id, note, { linkedinUrl: job.linkedinUrl, name: name ?? null, confidence: job.confidence ?? 1 });
+    }
     const resolved = await runner.resolve({ query, note });
     if (!resolved.ok) return fail(id, resolved.failure);
 
@@ -83,7 +91,14 @@ export function createWorker(deps: WorkerDeps): Worker {
       });
     }
 
-    const { top } = decision;
+    return act(id, note, decision.top);
+  };
+
+  const act = async (
+    id: number,
+    note: string | null,
+    top: { linkedinUrl: string; name: string | null; confidence: number },
+  ): Promise<void> => {
     const patch = { confidence: top.confidence, linkedinUrl: top.linkedinUrl };
     const met = store.findMet(top.linkedinUrl);
     if (met) return finish(id, met.status, patch);
@@ -105,7 +120,7 @@ export function createWorker(deps: WorkerDeps): Worker {
   const runOnce = async (): Promise<boolean> => {
     const job = store.nextJob();
     if (!job) return false;
-    await runJob(job.id, job.query, job.note);
+    await runJob(job);
     return true;
   };
 

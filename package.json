@@ -5,6 +5,7 @@
     "doc": "docs"
   },
   "scripts": {
+    "start": "tsx --env-file-if-exists=.env src/main.ts",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "test": "vitest run",
@@ -37,6 +38,7 @@
     "pre-commit": "npm run check"
   },
   "dependencies": {
+    "tsx": "^4.23.15",
     "zod": "^4.6.7"
   }
 }
