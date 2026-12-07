@@ -12,11 +12,18 @@ export interface ChannelOptions {
   now?: () => Date;
 }
 
-const COMMAND = /^\s*(connect(?:e|er)?(?:-moi)?)\s+(?:with|avec)\s+(.+)$/is;
+/** Requests are free text: Claude pulls out the person in Resolve. Very short messages ("hi") get usage help. */
+const MIN_WORDS = 3;
+const PROFILE_URL = /https?:\/\/(?:[a-z]{2,3}\.)?linkedin\.com\/in\/[A-Za-z0-9\-_%]+\/?/i;
+const FRENCH = /(^|\s)(connecte[rz]?|avec|bonjour|salut|merci|svp|s'il|rencontr\S*|je|nous|elle|étudiant\S*)(?=\s|[,.!?]|$)/i;
+
+export function detectLang(text: string): Lang {
+  return FRENCH.test(text) ? "fr" : "en";
+}
 
 const USAGE: Record<Lang, string> = {
-  en: 'Send: "connect with <name, company, where we met>".',
-  fr: 'Envoyez : "connecte avec <nom, entreprise, où on s\'est rencontrés>".',
+  en: "Tell me who to connect with on LinkedIn: their name, and where they work or where you met.",
+  fr: "Dites-moi avec qui vous connecter sur LinkedIn : son nom, et où la personne travaille ou où vous vous êtes rencontrés.",
 };
 
 export function createChannel(opts: ChannelOptions): Channel {
@@ -26,19 +33,22 @@ export function createChannel(opts: ChannelOptions): Channel {
   const channel: Channel = {
     async handleMessage(msg: Inbound) {
       if (msg.chatId !== ownerChatId) return;
-      const m = COMMAND.exec(msg.text);
-      const verb = m?.[1];
-      const query = m?.[2];
-      if (verb === undefined || query === undefined) {
-        const lang: Lang = /^\s*(connecte|bonjour|salut)/i.test(msg.text) ? "fr" : "en";
+      const query = msg.text.trim();
+      const lang = detectLang(query);
+      if (query.split(/\s+/).length < MIN_WORDS && !PROFILE_URL.test(query)) {
         await sender.send({ text: USAGE[lang], urgent: false, buttons: [] });
         return;
       }
-      const lang: Lang = verb.toLowerCase().startsWith("connecte") ? "fr" : "en";
       const res = enqueueConnect(store, { query, lang, idempotencyKey: `chat:${msg.chatId}:${msg.messageId}` });
       if (!res.ok) {
         await sender.send({ text: USAGE[lang], urgent: false, buttons: [] });
         return;
+      }
+      // A pasted profile link needs no search: queue it as already confirmed (dedupe, cap, delay still apply).
+      const url = PROFILE_URL.exec(query)?.[0];
+      if (url && res.job.status === "queued" && res.job.linkedinUrl === null) {
+        store.setStatus(res.job.id, "needs_confirmation");
+        store.confirm(res.job.id, url.replace(/^http:/, "https:").replace(/\/?$/, "/"));
       }
       await sender.send(renderReply(res.job, lang));
     },

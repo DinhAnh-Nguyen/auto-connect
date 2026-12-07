@@ -24,7 +24,7 @@ const T = {
     already: (u: string) => `Already connected: ${u}`,
     pending: (u: string) => `Invitation sent, waiting for them to accept: ${u}`,
     confirm: (q: string) => `Not sure who you mean by "${q}". Which one?`,
-    noCandidates: (q: string) => `Could not find anyone matching "${q}".`,
+    noCandidates: (id: number) => `I couldn't find a LinkedIn profile for request #${String(id)}. Send more details (company, school, city) or their LinkedIn profile link.`,
     checkpoint:
       "URGENT: LinkedIn showed a checkpoint or captcha. The queue is paused. Solve it in the browser, then resume.",
     cap: "Daily cap reached. This request will wait for tomorrow.",
@@ -37,7 +37,7 @@ const T = {
     already: (u: string) => `Déjà connecté : ${u}`,
     pending: (u: string) => `Invitation envoyée, en attente de son acceptation : ${u}`,
     confirm: (q: string) => `Je ne suis pas sûr de qui vous parlez avec « ${q} ». Lequel ?`,
-    noCandidates: (q: string) => `Impossible de trouver quelqu'un pour « ${q} ».`,
+    noCandidates: (id: number) => `Je n'ai pas trouvé de profil LinkedIn pour la demande n°${String(id)}. Envoyez plus de détails (entreprise, école, ville) ou le lien de son profil LinkedIn.`,
     checkpoint:
       "URGENT : LinkedIn a demandé une vérification ou un captcha. La file est en pause. Résolvez-le dans le navigateur, puis reprenez.",
     cap: "Limite quotidienne atteinte. Cette demande attendra demain.",
@@ -62,7 +62,7 @@ export function renderReply(job: Job, lang: Lang): Reply {
       return plain(t.pending(url));
     case "needs_confirmation": {
       const cands = parseCandidates(job);
-      if (cands.length === 0) return plain(t.noCandidates(job.query));
+      if (cands.length === 0) return plain(t.noCandidates(job.id));
       return {
         text: t.confirm(job.query),
         urgent: false,

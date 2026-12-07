@@ -5,6 +5,9 @@ export type RunnerFailure = "timeout" | "rate_limit" | "auth_expired" | "error";
 
 export type RunnerResult<T> = { ok: true; value: T } | { ok: false; failure: RunnerFailure };
 
+/** LinkedIn people search result: resolve-shaped JSON, or a checkpoint. */
+export type SearchOutcome = { kind: "results"; json: string } | { kind: "checkpoint" };
+
 /** What Act saw on the profile page. */
 export type ActOutcome = "connected" | "pending" | "already_connected" | "checkpoint";
 
@@ -12,6 +15,11 @@ export type ActOutcome = "connected" | "pending" | "already_connected" | "checkp
 export interface Runner {
   /** Returns the raw resolve JSON (parsed by parseResolveOutput). */
   resolve(job: Pick<Job, "query" | "note">): Promise<RunnerResult<string>>;
+  /**
+   * Fallback when web search finds no confident match (ADR-0012): one LinkedIn people search in the
+   * logged-in browser, read only. Returns resolve-shaped JSON, or "checkpoint" if LinkedIn challenged.
+   */
+  searchLinkedIn(job: Pick<Job, "query" | "note">): Promise<RunnerResult<SearchOutcome>>;
   /** Opens the profile with Playwright MCP and clicks Connect, adding the note only if given. */
   act(input: { linkedinUrl: string; note: string | null }): Promise<RunnerResult<ActOutcome>>;
 }

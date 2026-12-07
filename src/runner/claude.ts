@@ -1,13 +1,59 @@
 import { execFile } from "node:child_process";
-import type { ActOutcome, Runner, RunnerFailure, RunnerResult } from "./types.js";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import type { ActOutcome, Runner, RunnerFailure, RunnerResult, SearchOutcome } from "./types.js";
 
 export const CLAUDE_TIMEOUT_MS = 4 * 60_000;
+
+/** Tools each step may use; `claude -p` denies any tool not listed. */
+export const RESOLVE_TOOLS = "WebSearch,WebFetch";
+export const ACT_TOOLS = "mcp__playwright__*";
+
+/**
+ * The claude binary. CLAUDE_BIN wins. On Windows, execFile cannot run the npm `claude.cmd` shim,
+ * so fall back to the native exe inside the global npm package.
+ */
+export function claudeBin(env: NodeJS.ProcessEnv = process.env, platform: string = process.platform): string {
+  if (env.CLAUDE_BIN) return env.CLAUDE_BIN;
+  if (platform === "win32" && env.APPDATA) {
+    const exe = join(env.APPDATA, "npm", "node_modules", "@anthropic-ai", "claude-code", "bin", "claude.exe");
+    if (existsSync(exe)) return exe;
+  }
+  return "claude";
+}
 
 const RESOLVE_PROMPT = (query: string, note: string | null): string =>
   `Find the LinkedIn profile of the person described below using web search only. Do not open LinkedIn. ` +
   `Return ONLY JSON: {"candidates":[{"name","title","company","linkedinUrl","rubric":{"nameMatch":"exact|partial|none",` +
   `"companyMatch":"match|unknown|mismatch","titleContextMatch":"match|unknown|mismatch","uniqueResult":boolean}}]}.\n` +
+  `The query may be a free-form chat message: pull out the name, company or school, and where we met; ignore greetings.\n` +
   `Query: ${query}${note ? `\nContext: ${note}` : ""}`;
+
+const SEARCH_PROMPT = (query: string, note: string | null): string =>
+  `Using the Playwright MCP browser (already logged in to LinkedIn), find the person described below. Read only: ` +
+  `never click Connect, Follow, Message or any button that acts. First pull out their name and their company or school ` +
+  `from the request (it may be a chat message; ignore greetings). Open exactly one page: ` +
+  `https://www.linkedin.com/search/results/people/?keywords=<name and company or school, URL-encoded>. ` +
+  `Read the top results only; do not open profiles or paginate. If you see a login wall, captcha or security check, ` +
+  `stop and reply exactly CHECKPOINT. Otherwise return ONLY JSON: {"candidates":[{"name","title","company","linkedinUrl",` +
+  `"rubric":{"nameMatch":"exact|partial|none","companyMatch":"match|unknown|mismatch",` +
+  `"titleContextMatch":"match|unknown|mismatch","uniqueResult":boolean}}]} with up to 3 candidates; ` +
+  `linkedinUrl must be the https://www.linkedin.com/in/... profile link; uniqueResult is true only if exactly one result fits.\n` +
+  `Request: ${query}${note ? `\nContext: ${note}` : ""}`;
+
+/** Keeps the outermost JSON object; Claude may wrap it in prose or a code fence. */
+function extractJson(text: string): string {
+  const start = text.indexOf("{");
+  const end = text.lastIndexOf("}");
+  return start >= 0 && end > start ? text.slice(start, end + 1) : text;
+}
+
+/** A JSON object means results, even if the text mentions "checkpoint"; otherwise only a CHECKPOINT reply is one. */
+export function parseSearchReply(text: string): SearchOutcome {
+  const json = extractJson(text);
+  if (json.startsWith("{")) return { kind: "results", json };
+  return /^\W*CHECKPOINT\W*$/i.test(text.trim()) ? { kind: "checkpoint" } : { kind: "results", json };
+}
 
 const ACT_PROMPT = (url: string, note: string | null): string =>
   `Using the Playwright MCP browser, open ${url}. If the page shows a login wall, captcha, or security checkpoint, ` +
@@ -40,11 +86,11 @@ export function parseActReply(text: string): ActOutcome {
   return "checkpoint";
 }
 
-function runClaude(prompt: string, timeoutMs: number): Promise<RunnerResult<string>> {
+function runClaude(prompt: string, tools: string, timeoutMs: number): Promise<RunnerResult<string>> {
   return new Promise((resolve) => {
     execFile(
-      "claude",
-      ["-p", prompt, "--output-format", "json"],
+      claudeBin(),
+      ["-p", prompt, "--output-format", "json", "--allowedTools", tools],
       { timeout: timeoutMs, maxBuffer: 10 * 1024 * 1024, windowsHide: true },
       (err, stdout, stderr) => {
         if (err && "killed" in err && err.killed) { resolve({ ok: false, failure: "timeout" }); return; }
@@ -58,6 +104,7 @@ function runClaude(prompt: string, timeoutMs: number): Promise<RunnerResult<stri
           isError = true;
         }
         if (isError) {
+          console.error("claude -p failed:", err?.message ?? "", stderr.slice(0, 500), result.slice(0, 500));
           resolve({ ok: false, failure: failureFromOutput(`${result}\n${stderr}\n${stdout}`) }); return;
         }
         resolve({ ok: true, value: result });
@@ -70,15 +117,16 @@ function runClaude(prompt: string, timeoutMs: number): Promise<RunnerResult<stri
 export function createClaudeRunner(timeoutMs = CLAUDE_TIMEOUT_MS): Runner {
   return {
     async resolve(job) {
-      const res = await runClaude(RESOLVE_PROMPT(job.query, job.note), timeoutMs);
+      const res = await runClaude(RESOLVE_PROMPT(job.query, job.note), RESOLVE_TOOLS, timeoutMs);
+      return res.ok ? { ok: true, value: extractJson(res.value) } : res;
+    },
+    async searchLinkedIn(job) {
+      const res = await runClaude(SEARCH_PROMPT(job.query, job.note), ACT_TOOLS, timeoutMs);
       if (!res.ok) return res;
-      // Claude may wrap the JSON in prose or a code fence; keep the outermost object.
-      const start = res.value.indexOf("{");
-      const end = res.value.lastIndexOf("}");
-      return { ok: true, value: start >= 0 && end > start ? res.value.slice(start, end + 1) : res.value };
+      return { ok: true, value: parseSearchReply(res.value) };
     },
     async act({ linkedinUrl, note }) {
-      const res = await runClaude(ACT_PROMPT(linkedinUrl, note), timeoutMs);
+      const res = await runClaude(ACT_PROMPT(linkedinUrl, note), ACT_TOOLS, timeoutMs);
       return res.ok ? { ok: true, value: parseActReply(res.value) } : res;
     },
   };

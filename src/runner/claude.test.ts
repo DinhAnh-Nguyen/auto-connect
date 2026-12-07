@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classifyFailure, failureFromOutput, parseActReply } from "./claude.js";
+import { claudeBin, classifyFailure, parseSearchReply, failureFromOutput, parseActReply } from "./claude.js";
 
 describe("parseActReply", () => {
   it.each([
@@ -26,5 +26,23 @@ describe("failureFromOutput", () => {
   it("maps unclassified output to a non-retried error", () => {
     expect(failureFromOutput("boom")).toBe("error");
     expect(failureFromOutput("Claude usage limit reached")).toBe("rate_limit");
+  });
+});
+
+describe("claudeBin", () => {
+  it("prefers CLAUDE_BIN", () => {
+    expect(claudeBin({ CLAUDE_BIN: "/opt/claude" }, "win32")).toBe("/opt/claude");
+  });
+  it("uses plain claude off Windows", () => {
+    expect(claudeBin({}, "linux")).toBe("claude");
+  });
+});
+
+describe("parseSearchReply", () => {
+  it("JSON that mentions checkpoint is still results", () => {
+    expect(parseSearchReply('No checkpoint shown. {"candidates":[]}').kind).toBe("results");
+  });
+  it("a bare CHECKPOINT reply is a checkpoint", () => {
+    expect(parseSearchReply(" CHECKPOINT. ").kind).toBe("checkpoint");
   });
 });

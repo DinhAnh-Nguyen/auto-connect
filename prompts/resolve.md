@@ -2,6 +2,8 @@
 
 Find LinkedIn profiles that could be the person described in the query. Use web search.
 
+The query is often a free-form chat message in English or French, for example "could you connect me with Jane Doe? She studies at SAIT, we met at a hackathon". First pull out the person's name, company or school, and where you met; ignore greetings and politeness.
+
 Return only JSON, no prose, in this shape:
 
 ```json
