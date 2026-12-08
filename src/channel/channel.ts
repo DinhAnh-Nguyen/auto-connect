@@ -6,7 +6,7 @@ import { enqueueConnect } from "../jobs/enqueue.js";
 import type { Job, Store } from "../store/store.js";
 import { ackReply, draftReply, followUpReply, parseCandidates, renderNotice, renderReply } from "./replies.js";
 import { computeWeeklySummary, renderSummary } from "./summary.js";
-import type { Channel, Inbound, Lang, Reply, Sender, Tap } from "./types.js";
+import type { Channel, Inbound, InboundDocument, Lang, Reply, Sender, Tap } from "./types.js";
 
 export interface ChannelOptions {
   store: Store;
@@ -29,6 +29,8 @@ export interface CrmChat {
   handleCommand(name: string, args: string, lang: Lang): Promise<boolean>;
   /** A button tap; false when the data isn't a CRM button. */
   handleTap(data: string): Promise<boolean>;
+  /** A file the owner sent (Connections.csv import). */
+  handleDocument?(doc: InboundDocument, lang: Lang): Promise<void>;
 }
 
 const BUILT_IN = new Set(["resume", "status", "help", "aide"]);
@@ -166,6 +168,11 @@ export function createChannel(opts: ChannelOptions): Channel {
   const channel: Channel = {
     async handleMessage(msg: Inbound) {
       if (msg.chatId !== ownerChatId) return;
+      if (msg.document) {
+        // Files never become jobs. Only the CRM import reads them, and only after a size check.
+        if (opts.crm?.handleDocument) await opts.crm.handleDocument(msg.document, store.lastJob()?.lang ?? "en");
+        return;
+      }
       const query = msg.text.trim();
       const lang = detectLang(query);
       const slash = /^\/([a-z]+)(?:@\w+)?(?:\s+([\s\S]*))?$/i.exec(query);

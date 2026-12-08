@@ -7,10 +7,14 @@ export type FetchLike = (
   init: { method: "POST"; headers: Record<string, string>; body: string },
 ) => Promise<{ ok: boolean; json(): Promise<unknown> }>;
 
+/** GET for file downloads; injected like FetchLike. */
+export type FetchBytes = (url: string) => Promise<{ ok: boolean; arrayBuffer(): Promise<ArrayBuffer> }>;
+
 export interface TelegramOptions {
   botToken: string;
   ownerChatId: string;
   fetch?: FetchLike;
+  fetchBytes?: FetchBytes;
   /** Long-poll timeout in seconds. */
   pollTimeoutSec?: number;
 }
@@ -22,7 +26,15 @@ export interface PollHandlers {
 
 const UpdateSchema = z.object({
   update_id: z.number(),
-  message: z.object({ message_id: z.number(), chat: z.object({ id: z.number() }), text: z.string().optional() }).optional(),
+  message: z
+    .object({
+      message_id: z.number(),
+      chat: z.object({ id: z.number() }),
+      text: z.string().optional(),
+      caption: z.string().optional(),
+      document: z.object({ file_id: z.string(), file_name: z.string().optional(), file_size: z.number().optional() }).optional(),
+    })
+    .optional(),
   callback_query: z
     .object({
       id: z.string(),
@@ -43,6 +55,21 @@ export interface TelegramAdapter {
 export function createTelegramAdapter(opts: TelegramOptions): TelegramAdapter {
   const doFetch: FetchLike = opts.fetch ?? ((url, init) => fetch(url, init));
   const base = `https://api.telegram.org/bot${opts.botToken}`;
+  const fileBase = `https://api.telegram.org/file/bot${opts.botToken}`;
+  const doFetchBytes: FetchBytes = opts.fetchBytes ?? ((url) => fetch(url));
+
+  /** getFile, then download into memory only (never to disk), refusing anything over maxBytes. */
+  async function download(fileId: string, maxBytes: number): Promise<Uint8Array> {
+    const info = z.object({ file_path: z.string(), file_size: z.number().optional() }).parse(await call("getFile", { file_id: fileId }));
+    if ((info.file_size ?? 0) > maxBytes) throw new Error("file too big");
+    // file_path comes from Telegram; refuse anything that could step outside the file endpoint.
+    if (!/^[\w./-]+$/.test(info.file_path) || info.file_path.includes("..")) throw new Error("unexpected file path");
+    const res = await doFetchBytes(`${fileBase}/${info.file_path}`);
+    if (!res.ok) throw new Error("Telegram file download failed");
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    if (bytes.byteLength > maxBytes) throw new Error("file too big");
+    return bytes;
+  }
   let offset = 0;
 
   async function call(method: string, body: Record<string, unknown>): Promise<unknown> {
@@ -84,7 +111,19 @@ export function createTelegramAdapter(opts: TelegramOptions): TelegramAdapter {
       if (!p.success) continue;
       const up = p.data;
       offset = Math.max(offset, up.update_id + 1);
-      if (up.message?.text !== undefined) {
+      const doc = up.message?.document;
+      if (up.message && doc) {
+        await handlers.onMessage({
+          chatId: String(up.message.chat.id),
+          text: up.message.caption ?? "",
+          messageId: String(up.message.message_id),
+          document: {
+            fileName: doc.file_name ?? "",
+            size: doc.file_size ?? 0,
+            download: (maxBytes) => download(doc.file_id, maxBytes),
+          },
+        });
+      } else if (up.message?.text !== undefined) {
         await handlers.onMessage({
           chatId: String(up.message.chat.id),
           text: up.message.text,

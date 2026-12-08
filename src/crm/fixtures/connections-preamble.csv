@@ -1,0 +1,10 @@
+Notes:
+"When exporting your connection data, you may notice that some of the email addresses are missing. You will only see email addresses for connections who have allowed their connections to see or download their email address using this setting https://www.linkedin.com/psettings/privacy/email. You can learn more here https://www.linkedin.com/help/linkedin/answer/261"
+
+First Name,Last Name,URL,Email Address,Company,Position,Connected On
+Jane,Doe,https://www.linkedin.com/in/jane-doe,jane.doe@example.com,Acme Corp,Product Manager,05 Dec 2026
+John,Smith,https://www.linkedin.com/in/john-smith,,"Smith, Jones & Co",Senior Engineer,01 Dec 2026
+André,Dupont,https://www.linkedin.com/in/andre-dupont,,Globex,Staff Designer,28 Nov 2026
+Alice,Johnson,https://www.linkedin.com/in/alice-johnson,,Initech,"Head of ""Growth""",19 Nov 2026
+Bob,Williams,https://www.linkedin.com/in/bob-williams,,Umbrella Corp,Engineering Manager,12 Nov 2026
+Carol,Brown,https://www.linkedin.com/in/carol-brown,,Soylent Corp,Data Analyst,03 Nov 2026

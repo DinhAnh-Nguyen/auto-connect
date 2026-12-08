@@ -25,6 +25,16 @@ export interface Inbound {
   text: string;
   /** Transport-unique message id, used for idempotency. */
   messageId: string;
+  /** A file the owner sent (e.g. Connections.csv). Not downloaded until something asks for it. */
+  document?: InboundDocument;
+}
+
+export interface InboundDocument {
+  fileName: string;
+  /** Size Telegram reports, checked before downloading. */
+  size: number;
+  /** Fetches the bytes, refusing anything over maxBytes. */
+  download(maxBytes: number): Promise<Uint8Array>;
 }
 
 export interface Tap {

@@ -11,6 +11,7 @@ import { confirmJob } from "./jobs/confirm.js";
 import { createClaudeRunner } from "./runner/claude.js";
 import { createDemoRunner } from "./runner/demo.js";
 import { createCrmChat } from "./crm/chat.js";
+import { createImportChat } from "./crm/import-chat.js";
 import { createExtractTask, queueExtract } from "./crm/memory.js";
 import { openDatabase } from "./store/db.js";
 import { openPeopleStore } from "./store/people.js";
@@ -40,7 +41,14 @@ function main(): void {
   const adapter = tg && createTelegramAdapter(tg);
   const runner = demo ? createDemoRunner() : createClaudeRunner();
   const sender = adapter?.sender ?? { send: () => Promise.resolve() };
-  const crm = createCrmChat({ db, store, people, sender, timeZone: cfg.timeZone });
+  const crm = createCrmChat({
+    db,
+    store,
+    people,
+    sender,
+    timeZone: cfg.timeZone,
+    extensions: [createImportChat({ db, people, sender })],
+  });
   const channel = createChannel({
     crm,
     store,

@@ -157,6 +157,15 @@ export function createCrmChat(deps: CrmChatDeps): CrmChat {
   const lastLang = (): Lang => store.lastJob()?.lang ?? "en";
 
   return {
+    async handleDocument(doc, lang) {
+      for (const ext of deps.extensions ?? []) {
+        if (ext.handleDocument) {
+          await ext.handleDocument(doc, lang);
+          return;
+        }
+      }
+    },
+
     async handleText(intent, text, lang) {
       if (intent === "note") return note(text, lang);
       return recall(subjectOf(text), lang);

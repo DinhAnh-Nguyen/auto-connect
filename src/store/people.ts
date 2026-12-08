@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
-import type { ConnectionState } from "../crm/state.js";
+import { nextState, type ConnectionState, type StateSignal } from "../crm/state.js";
 import { fold } from "../crm/text.js";
 import { canonicalOrSelf } from "../crm/url.js";
 
@@ -63,6 +63,11 @@ export interface PeopleStore {
   notesFor(personId: number): Note[];
   /** Full-text search over every note; each word must appear (prefix match). */
   searchNotes(query: string, limit?: number): Note[];
+  /**
+   * Applies a connection-state signal through nextState(): refused moves change nothing (returns false).
+   * `at` stamps invited_at / connected_at the first time the person enters that state.
+   */
+  applySignal(personId: number, signal: StateSignal, at?: string): boolean;
   /** Case-insensitive substring match on the company. */
   findByCompany(query: string, limit?: number): Person[];
   /** Where and when we met, newest first. */
@@ -204,6 +209,20 @@ export function openPeopleStore(db: DatabaseSync, now: () => Date = () => new Da
     notesFor(personId) {
       const rows = db.prepare("SELECT * FROM notes WHERE person_id = ? ORDER BY created_at DESC, id DESC").all(personId) as unknown as NoteRow[];
       return rows.map(toNote);
+    },
+    applySignal(personId, signal, at) {
+      const p = byId(personId);
+      if (!p) return false;
+      const move = nextState(p.connectionState, signal);
+      if (!move.ok) return false;
+      const when = at ?? stamp();
+      db.prepare(
+        `UPDATE people SET connection_state = ?, state_checked_at = ?, updated_at = ?,
+           invited_at = CASE WHEN ? = 'invited' AND invited_at IS NULL THEN ? ELSE invited_at END,
+           connected_at = CASE WHEN ? = 'connected' AND connected_at IS NULL THEN ? ELSE connected_at END
+         WHERE id = ?`,
+      ).run(move.state, stamp(), stamp(), move.state, when, move.state, when, personId);
+      return true;
     },
     findByCompany(query, limit = 5) {
       const q = query.trim().toLowerCase();

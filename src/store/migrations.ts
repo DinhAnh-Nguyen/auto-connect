@@ -169,6 +169,22 @@ export const MIGRATIONS: Migration[] = [
       }
     },
   },
+  {
+    version: 4,
+    description: "imports: one row per imported Connections.csv, keyed by its SHA-256",
+    up: (db) => {
+      db.exec(`
+        CREATE TABLE imports (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          sha256 TEXT NOT NULL UNIQUE,
+          rows_read INTEGER NOT NULL,
+          people_added INTEGER NOT NULL,
+          people_updated INTEGER NOT NULL,
+          imported_at TEXT NOT NULL
+        );
+      `);
+    },
+  },
 ];
 
 export function schemaVersion(db: DatabaseSync): number {
