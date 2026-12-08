@@ -185,6 +185,24 @@ export const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    version: 5,
+    description: "reminders: one per promise note, due on a local date",
+    up: (db) => {
+      db.exec(`
+        CREATE TABLE reminders (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          note_id INTEGER NOT NULL UNIQUE REFERENCES notes (id) ON DELETE CASCADE,
+          person_id INTEGER NOT NULL REFERENCES people (id) ON DELETE CASCADE,
+          due_on TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'done', 'dismissed')),
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        CREATE INDEX reminders_due ON reminders (status, due_on);
+      `);
+    },
+  },
 ];
 
 export function schemaVersion(db: DatabaseSync): number {

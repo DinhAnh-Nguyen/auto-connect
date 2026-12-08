@@ -15,6 +15,11 @@ const Schema = z.object({
   TIMEZONE: z.string().default("UTC"),
   DB_PATH: z.string().default("data/auto-connect.db"),
   POLL_INTERVAL_MS: z.coerce.number().int().min(100).default(5000),
+  FOLLOWUP_DAYS: z.coerce.number().int().min(0).max(60).default(3),
+  QUIET_START: z.coerce.number().int().min(0).max(23).default(21),
+  QUIET_END: z.coerce.number().int().min(0).max(23).default(8),
+  // Read-only views of LinkedIn's Sent invitations page per day (ADR-0016). Off until the C12 spike is done.
+  SYNC_CAP: z.coerce.number().int().min(0).max(1).default(0),
 });
 
 export interface AppConfig {
@@ -29,6 +34,13 @@ export interface AppConfig {
   timeZone: string;
   dbPath: string;
   pollIntervalMs: number;
+  /** Days after a meeting a promise falls due when the message gave no time. */
+  followupDays: number;
+  /** Local hours during which nothing proactive is sent: from quietStart until quietEnd. */
+  quietStart: number;
+  quietEnd: number;
+  /** 0 turns acceptance sync off; at most 1 read of the Sent invitations page a day. */
+  syncCap: number;
 }
 
 export function loadConfig(env: Env): AppConfig {
@@ -43,5 +55,9 @@ export function loadConfig(env: Env): AppConfig {
     timeZone: vars.TIMEZONE,
     dbPath: vars.DB_PATH,
     pollIntervalMs: vars.POLL_INTERVAL_MS,
+    followupDays: vars.FOLLOWUP_DAYS,
+    quietStart: vars.QUIET_START,
+    quietEnd: vars.QUIET_END,
+    syncCap: vars.SYNC_CAP,
   };
 }

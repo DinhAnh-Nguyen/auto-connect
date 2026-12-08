@@ -7,6 +7,8 @@ export interface Button {
   label: string;
   /** Opaque callback payload returned on tap. */
   data: string;
+  /** Makes it a link button instead: opens this https URL, no callback (e.g. "Open profile"). */
+  url?: string;
 }
 
 export interface Reply {

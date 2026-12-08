@@ -82,6 +82,8 @@ export function applyExtraction(db: DatabaseSync, people: PeopleStore, input: Ap
 
 /** Removes exactly the rows one extract job created (notes first; reminders follow their note). */
 function deleteJobRows(db: DatabaseSync, jobId: number): number {
+  // Explicit, not only ON DELETE CASCADE: a connection opened without PRAGMA foreign_keys must behave the same.
+  db.prepare("DELETE FROM reminders WHERE note_id IN (SELECT id FROM notes WHERE job_id = ?)").run(jobId);
   const notes = db.prepare("DELETE FROM notes WHERE job_id = ?").run(jobId).changes;
   const encounters = db.prepare("DELETE FROM encounters WHERE job_id = ?").run(jobId).changes;
   // An event no encounter points at any more was only ever this job's guess.

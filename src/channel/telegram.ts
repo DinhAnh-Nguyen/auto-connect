@@ -92,7 +92,7 @@ export function createTelegramAdapter(opts: TelegramOptions): TelegramAdapter {
         disable_notification: !reply.urgent,
         ...(reply.buttons.length > 0 && {
           reply_markup: {
-            inline_keyboard: reply.buttons.map((b) => [{ text: b.label, callback_data: b.data }]),
+            inline_keyboard: reply.buttons.map((b) => [b.url ? { text: b.label, url: b.url } : { text: b.label, callback_data: b.data }]),
           },
         }),
       });

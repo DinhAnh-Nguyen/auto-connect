@@ -12,13 +12,14 @@ import { createClaudeRunner } from "./runner/claude.js";
 import { createDemoRunner } from "./runner/demo.js";
 import { createCrmChat } from "./crm/chat.js";
 import { createImportChat } from "./crm/import-chat.js";
+import { createDraftTask, createFollowupChat, digestChore, reminderHook } from "./crm/followups.js";
+import { openReminders } from "./crm/reminders.js";
+import { createScheduler } from "./schedule/scheduler.js";
 import { createExtractTask, queueExtract } from "./crm/memory.js";
 import { openDatabase } from "./store/db.js";
 import { openPeopleStore } from "./store/people.js";
 import { openStore } from "./store/store.js";
 import { createWorker, humanDelay } from "./worker/worker.js";
-
-const WEEK_MS = 7 * 24 * 60 * 60_000;
 
 function main(): void {
   const cfg = loadConfig(process.env);
@@ -33,6 +34,7 @@ function main(): void {
   const db = openDatabase(cfg.dbPath);
   const store = openStore({ path: cfg.dbPath, db, timeZone: cfg.timeZone });
   const people = openPeopleStore(db);
+  const reminders = openReminders(db);
   const abort = new AbortController();
 
   // Telegram is optional: without its env vars the API and worker still run, with a silent channel.
@@ -41,13 +43,14 @@ function main(): void {
   const adapter = tg && createTelegramAdapter(tg);
   const runner = demo ? createDemoRunner() : createClaudeRunner();
   const sender = adapter?.sender ?? { send: () => Promise.resolve() };
+  const followupDeps = { store, people, reminders, sender, timeZone: cfg.timeZone, followupDays: cfg.followupDays };
   const crm = createCrmChat({
     db,
     store,
     people,
     sender,
     timeZone: cfg.timeZone,
-    extensions: [createImportChat({ db, people, sender })],
+    extensions: [createImportChat({ db, people, sender }), createFollowupChat(followupDeps)],
   });
   const channel = createChannel({
     crm,
@@ -78,7 +81,16 @@ function main(): void {
     dailyCap: cfg.dailyCap,
     searchCap: cfg.searchCap,
     tasks: {
-      extract: createExtractTask({ db, store, people, runner, sender, timeZone: cfg.timeZone }),
+      extract: createExtractTask({
+        db,
+        store,
+        people,
+        runner,
+        sender,
+        timeZone: cfg.timeZone,
+        onPromises: reminderHook(reminders, cfg.followupDays),
+      }),
+      draft: createDraftTask({ ...followupDeps, runner }),
     },
     afterConnect: (job) => {
       queueExtract(store, job);
@@ -92,6 +104,7 @@ function main(): void {
 
   let working = false;
   const tick = setInterval(() => {
+    void scheduler.tick();
     if (working) return;
     working = true;
     worker
@@ -104,11 +117,17 @@ function main(): void {
       });
   }, cfg.pollIntervalMs);
 
-  const summary = setInterval(() => {
-    channel.sendWeeklySummary().catch((e: unknown) => {
-      console.error("weekly summary failed", e);
-    });
-  }, WEEK_MS);
+  // Every timed job lives in the database-backed scheduler, so a restart or a sleeping laptop loses nothing (C10).
+  const scheduler = createScheduler({
+    meta: store,
+    timeZone: cfg.timeZone,
+    quietStart: cfg.quietStart,
+    quietEnd: cfg.quietEnd,
+    chores: [
+      digestChore(followupDeps),
+      { name: "weekly_summary", hourLocal: 9, weekday: 1, proactive: true, run: () => channel.sendWeeklySummary() },
+    ],
+  });
 
   if (adapter) {
     void adapter.run({ onMessage: (m) => channel.handleMessage(m), onTap: (t) => channel.handleTap(t) }, abort.signal);
@@ -117,7 +136,6 @@ function main(): void {
   const stop = (): void => {
     abort.abort();
     clearInterval(tick);
-    clearInterval(summary);
     server.close();
     store.close();
     process.exit(0);
