@@ -36,6 +36,7 @@ Phase 2  C9 import (needs C5)
 Phase 3  C10 scheduler ─ C11 reminders + digest + drafts (needs C7)
 Phase 4  C12 spike, then acceptance sync (needs C5, C10)
          C13 docs, ADR accepted
+Phase 5  C14 send it for me (needs C11; ADR-0017, off by default)
 ```
 
 Phases 2 and 3 can swap. Phase 4 is optional: decide after using Phases 1 to 3 for a few weeks.
@@ -260,9 +261,29 @@ Phases 2 and 3 can swap. Phase 4 is optional: decide after using Phases 1 to 3 f
 - [ ] `/help` text lists the new commands (en/fr)
 - [ ] Retro across the whole feature: which lesson became a check?
 
+## Phase 5: Send it for me (opt-in)
+
+### C14: Send a drafted follow-up after a tap
+
+**Why.** Copying a draft into LinkedIn is the step you'll skip on a busy week. Decision: [ADR-0017](adr/0017-send-follow-ups-on-confirm.md). Design write-up: [send it for me](https://claude.ai/artifact/6oEyhbiW1dKNfQ1vnWhJFt). This is the riskiest ticket in the plan (messages can be reported as spam), so it ships off.
+
+**Files.** Migration for `outbox`; `src/crm/outbox.ts` (+ test); `src/crm/followups.ts` (store the draft, new buttons); `send` job kind in `src/store/store.ts` and `src/worker/worker.ts`; `src/runner/types.ts` + `claude.ts` (`sendMessage`, `SEND_TOOLS`, `parseSendReply`); `SEND_CAP` in config and `.env.example`; `/send on|off`.
+
+**Guidance.**
+- `outbox(id, person_id, reminder_id, text, status, created_at, sent_at)`, status `approved → sending → sent | not_connected | failed | unknown`, plus `drafted` and `cancelled`. The draft handler inserts a `drafted` row before showing the card; buttons carry the row id, never the text (64-byte limit).
+- *Send it for me*: check the rails (`SEND_CAP > 0`, `/send` on, person `connected`, no bot send to them in 7 days, today's sends under cap), then `drafted → approved` and enqueue a `send` job with `run_after` 60 s out. Reply with *Cancel*. Quiet hours push `run_after` to `QUIET_END`.
+- The handler starts with `UPDATE outbox SET status='sending' WHERE id=? AND status='approved'`. Zero rows changed means someone else has it, or it was cancelled: stop. Read about compare-and-set first; it is the same idea as optimistic locking.
+- On startup, every `sending` row becomes `unknown` and the owner gets *It went* / *Send again*. Never retry after the click: a timeout before the browser step may back off as usual, anything after it may not.
+- `parseSendReply`: SENT, ALREADY_SENT, NOT_CONNECTED, CHECKPOINT; anything else marks the row `unknown` and pauses the queue, as `parseActReply` treats an unreadable reply as a checkpoint.
+- Prompt copies Act's shape: checkpoint first, no 1st-degree badge means NOT_CONNECTED, read the last messages and reply ALREADY_SENT if this exact text is there, type the text between tags character for character, send, reply SENT once it shows in the thread.
+
+**Tests.** Double tap creates one job; two workers on one row open the browser once; cancel inside the window sends nothing; `SEND_CAP=0` never calls `sendMessage`; not-connected person refused before queuing; 7-day rule; quiet hours delay; a `sending` row at startup becomes `unknown` and is not requeued; checkpoint pauses the queue; a test pins `SEND_TOOLS`; replies snapshot-tested in en/fr.
+
+**Done when.** With `SEND_CAP=1`, one real follow-up goes out after a tap, and a forced crash between click and reply ends in `unknown`, not a second message.
+
 ## Out of scope
 
-Sending messages or emails to contacts, profile enrichment or scraping, withdrawing invites, a web UI, syncing to other CRMs. See ADR-0016.
+Sending messages without a per-message tap (C14 sends only after one), emails to contacts, profile enrichment or scraping, withdrawing invites, a web UI, syncing to other CRMs. See ADR-0016.
 
 ## Open questions (decide before or during the phase named)
 
