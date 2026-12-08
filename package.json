@@ -16,7 +16,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "test": "vitest run",
-    "check": "npm run typecheck && npm run lint && npm test",
+    "check": "node scripts/check-lockfile.js && npm run typecheck && npm run lint && npm test",
     "prepare": "simple-git-hooks"
   },
   "repository": {

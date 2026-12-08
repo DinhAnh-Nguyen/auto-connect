@@ -12,7 +12,7 @@ Personal fun project. Read `docs/spec.md`, `docs/glossary.md` and `docs/adr/` be
 ## Standards
 TypeScript strictness, ESM, Node 22+ and the `any` ban are enforced by `tsconfig.json`, `eslint.config.js` and the pre-commit hook (`npm run check`). Rules no tool checks:
 - Personal values live only in `.env`; commit only `.env.example`.
-- LinkedIn safety rails are non-negotiable: daily cap, random delays, stop on any checkpoint or captcha.
+- LinkedIn safety rails are non-negotiable: daily cap, random delays, stop on any checkpoint or captcha. Enforce them in code (tool allowlists, caps, guards), never only in a prompt.
 - Claude connects automatically only when confident about the match; otherwise it returns `needs_confirmation`.
 
 ## Agent skills
