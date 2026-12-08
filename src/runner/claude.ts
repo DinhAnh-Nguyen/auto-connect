@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { ActOutcome, Runner, RunnerFailure, RunnerResult, SearchOutcome } from "./types.js";
+import type { ActOutcome, LinkedInReader, Runner, RunnerFailure, RunnerResult, SearchOutcome, SentInvitationsOutcome } from "./types.js";
 
 export const CLAUDE_TIMEOUT_MS = 4 * 60_000;
 
@@ -145,6 +145,46 @@ export function extractPrompt(message: string, today: string): string {
   // The message goes in last and its closing tag is neutralised, so it can't end the data block early.
   const safe = message.replace(/<\/?message>/gi, "");
   return extractTemplate.replace("{{TODAY}}", today).replace("{{MESSAGE}}", () => safe);
+}
+
+/** LinkedIn's Sent invitations page (from the C12 spike notes; re-check it there if LinkedIn moves it). */
+export const SENT_INVITATIONS_URL = "https://www.linkedin.com/mynetwork/invitation-manager/sent/";
+
+const SENT_PROMPT =
+  `Using the Playwright MCP browser (already logged in to LinkedIn), open exactly this page: ${SENT_INVITATIONS_URL} ` +
+  `and take one snapshot. Read only: do not click, scroll, type or open any other page. If you see a login wall, captcha ` +
+  `or security check, reply exactly CHECKPOINT. Otherwise reply with ONLY this JSON: {"profileUrls": [...]} listing the ` +
+  `https://www.linkedin.com/in/... link of every pending invitation visible on the page, top to bottom. ` +
+  `If the page shows no pending invitations, reply {"profileUrls": []}.`;
+
+/** A JSON object with profileUrls means a page; a bare CHECKPOINT means a challenge; anything else is unreadable. */
+export function parseSentReply(text: string): SentInvitationsOutcome | null {
+  const json = extractJson(text);
+  if (json.startsWith("{")) {
+    try {
+      const data = JSON.parse(json) as { profileUrls?: unknown };
+      if (Array.isArray(data.profileUrls) && data.profileUrls.length <= 200 && data.profileUrls.every((u) => typeof u === "string")) {
+        return { kind: "page", profileUrls: data.profileUrls };
+      }
+    } catch {
+      /* fall through */
+    }
+    return null;
+  }
+  // Like Act, an unrecognised reply is treated as the safe case for a browser step: stop.
+  return /^\W*CHECKPOINT\W*$/i.test(text.trim()) ? { kind: "checkpoint" } : null;
+}
+
+/** Real reader: one `claude -p` with PROBE_TOOLS only. Not exercised in tests. */
+export function createClaudeReader(timeoutMs = CLAUDE_TIMEOUT_MS): LinkedInReader {
+  return {
+    async sentInvitations() {
+      const res = await runClaude(SENT_PROMPT, PROBE_TOOLS, timeoutMs);
+      if (!res.ok) return res;
+      const parsed = parseSentReply(res.value);
+      return parsed ? { ok: true, value: parsed } : { ok: false, failure: "error" };
+    },
+  };
 }
 
 /** Maps claude's output/error text to a failure kind, or undefined when it is not a known failure. */

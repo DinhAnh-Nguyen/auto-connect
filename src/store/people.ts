@@ -68,6 +68,8 @@ export interface PeopleStore {
    * `at` stamps invited_at / connected_at the first time the person enters that state.
    */
   applySignal(personId: number, signal: StateSignal, at?: string): boolean;
+  /** People in any of these connection states that have a LinkedIn URL, oldest invite first. */
+  byState(states: readonly ConnectionState[]): Person[];
   /** Case-insensitive substring match on the company. */
   findByCompany(query: string, limit?: number): Person[];
   /** Where and when we met, newest first. */
@@ -223,6 +225,16 @@ export function openPeopleStore(db: DatabaseSync, now: () => Date = () => new Da
          WHERE id = ?`,
       ).run(move.state, stamp(), stamp(), move.state, when, move.state, when, personId);
       return true;
+    },
+    byState(states) {
+      if (states.length === 0) return [];
+      const rows = db
+        .prepare(
+          `SELECT * FROM people WHERE linkedin_url IS NOT NULL AND connection_state IN (${states.map(() => "?").join(", ")})
+           ORDER BY invited_at, id`,
+        )
+        .all(...states) as unknown as PersonRow[];
+      return rows.map(toPerson);
     },
     findByCompany(query, limit = 5) {
       const q = query.trim().toLowerCase();

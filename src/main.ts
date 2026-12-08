@@ -8,13 +8,14 @@ import { loadTelegramConfig } from "./channel/config.js";
 import { createTelegramAdapter } from "./channel/telegram.js";
 import { loadConfig } from "./config.js";
 import { confirmJob } from "./jobs/confirm.js";
-import { createClaudeRunner } from "./runner/claude.js";
+import { createClaudeReader, createClaudeRunner } from "./runner/claude.js";
 import { createDemoRunner } from "./runner/demo.js";
 import { createCrmChat } from "./crm/chat.js";
 import { createImportChat } from "./crm/import-chat.js";
 import { createDraftTask, createFollowupChat, digestChore, reminderHook } from "./crm/followups.js";
 import { openReminders } from "./crm/reminders.js";
 import { createScheduler } from "./schedule/scheduler.js";
+import { createSyncTask, staleChore, syncChore } from "./crm/sync.js";
 import { createExtractTask, queueExtract } from "./crm/memory.js";
 import { openDatabase } from "./store/db.js";
 import { openPeopleStore } from "./store/people.js";
@@ -42,6 +43,8 @@ function main(): void {
   const tg = useTelegram ? loadTelegramConfig(process.env) : undefined;
   const adapter = tg && createTelegramAdapter(tg);
   const runner = demo ? createDemoRunner() : createClaudeRunner();
+  // Demo mode never reads LinkedIn: its reader sees an empty page (and SYNC_CAP defaults to 0 anyway).
+  const reader = demo ? { sentInvitations: () => Promise.resolve({ ok: true as const, value: { kind: "page" as const, profileUrls: [] } }) } : createClaudeReader();
   const sender = adapter?.sender ?? { send: () => Promise.resolve() };
   const followupDeps = { store, people, reminders, sender, timeZone: cfg.timeZone, followupDays: cfg.followupDays };
   const crm = createCrmChat({
@@ -91,6 +94,7 @@ function main(): void {
         onPromises: reminderHook(reminders, cfg.followupDays),
       }),
       draft: createDraftTask({ ...followupDeps, runner }),
+      sync: createSyncTask({ store, people, reader, sender, syncCap: cfg.syncCap, delay: demo ? () => Promise.resolve() : humanDelay, timeZone: cfg.timeZone }),
     },
     afterConnect: (job) => {
       queueExtract(store, job);
@@ -125,6 +129,8 @@ function main(): void {
     quietEnd: cfg.quietEnd,
     chores: [
       digestChore(followupDeps),
+      staleChore({ store, people, sender }),
+      syncChore({ store, people, syncCap: cfg.syncCap, timeZone: cfg.timeZone }),
       { name: "weekly_summary", hourLocal: 9, weekday: 1, proactive: true, run: () => channel.sendWeeklySummary() },
     ],
   });

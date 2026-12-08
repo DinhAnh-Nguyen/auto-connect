@@ -43,6 +43,18 @@ export interface Runner {
   act(input: { linkedinUrl: string; note: string | null }): Promise<RunnerResult<ActOutcome>>;
 }
 
+/** What one read of the Sent invitations page saw. */
+export type SentInvitationsOutcome = { kind: "page"; profileUrls: string[] } | { kind: "checkpoint" };
+
+/**
+ * Read-only LinkedIn access for acceptance sync (ADR-0016, C12). One method, backed only by PROBE_TOOLS
+ * (navigate + snapshot): it cannot click, type or run code in the page.
+ */
+export interface LinkedInReader {
+  /** Opens the Sent invitations page once and lists the profile links it shows without scrolling. */
+  sentInvitations(): Promise<RunnerResult<SentInvitationsOutcome>>;
+}
+
 /** Pauses and holds that need an owner message beyond the job's own status. */
 export type NoticeKind = "claude_logged_out" | "usage_limit";
 
