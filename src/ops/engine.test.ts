@@ -62,9 +62,11 @@ describe("doctor", () => {
     ]);
   });
 
-  it("accepts a Max plan", async () => {
-    const out = lines(await runDoctor(fake({ cmds: { "claude auth": authStatus({ loggedIn: true, authMethod: "claude.ai", subscriptionType: "max" }) } }).deps));
-    expect(find(out, "claude-plan")).toBe("OK claude-plan");
+  it("accepts every paid subscription: Max, Team, Enterprise and plans it has never seen", async () => {
+    for (const subscriptionType of ["max", "team", "enterprise", "some-new-plan"]) {
+      const out = lines(await runDoctor(fake({ cmds: { "claude auth": authStatus({ loggedIn: true, authMethod: "claude.ai", subscriptionType }) } }).deps));
+      expect(find(out, "claude-plan")).toBe("OK claude-plan");
+    }
   });
 
   it("asks the human to log in to Claude when logged out", async () => {
@@ -74,12 +76,14 @@ describe("doctor", () => {
 
   it("fails when Claude is logged in with an API key, which bills per request", async () => {
     const out = lines(await runDoctor(fake({ cmds: { "claude auth": authStatus({ loggedIn: true, authMethod: "api_key", subscriptionType: null }) } }).deps));
-    expect(find(out, "claude-plan")).toMatch(/^FAIL claude-plan: .*\/logout.*Pro or Max/);
+    expect(find(out, "claude-plan")).toMatch(/^FAIL claude-plan: .*\/logout.*paid Claude plan/);
   });
 
-  it("fails when the subscription is not Pro or Max, naming the plan it found", async () => {
-    const out = lines(await runDoctor(fake({ cmds: { "claude auth": authStatus({ loggedIn: true, authMethod: "claude.ai", subscriptionType: "free" }) } }).deps));
-    expect(find(out, "claude-plan")).toMatch(/^FAIL claude-plan: .*free.*Pro or Max/);
+  it("fails on the free plan or when no plan is reported, since neither runs Claude Code", async () => {
+    for (const subscriptionType of ["free", null, ""]) {
+      const out = lines(await runDoctor(fake({ cmds: { "claude auth": authStatus({ loggedIn: true, authMethod: "claude.ai", subscriptionType }) } }).deps));
+      expect(find(out, "claude-plan")).toMatch(/^FAIL claude-plan: .*paid Claude plan.*claude\.ai\/upgrade/);
+    }
   });
 
   it("fails with an update fix when the login status cannot be read", async () => {

@@ -23,7 +23,7 @@ You tell a Telegram bot who you just met. It finds them on LinkedIn and sends th
 ## 2. What you need
 
 - A Windows or Mac laptop.
-- A Claude Pro or Max plan. Setup checks this and stops if you are on another plan or logged in with an API key.
+- A paid Claude plan (Pro, Max, Team or Enterprise). Setup checks this and stops if you are on the free plan or logged in with an API key.
 - A LinkedIn account.
 - Google Chrome on the laptop (the login window uses it).
 - Telegram on your phone.
@@ -64,7 +64,7 @@ claude --version
 In the terminal, type `claude` and press Enter. If it asks you to log in, choose your Claude account and finish in the browser. Then type `/exit`.
 
 - **You should see:** Claude starting without asking for a login.
-- **⚠️ If you see a login screen again, or a message about an API key instead:** log in with your Claude account (Pro or Max), not an API key. If you set an API key on your computer (a variable named `ANTHROPIC_API_KEY` or similar), remove it. The bot must use your plan, not bill an API account. Setup checks this for you.
+- **⚠️ If you see a login screen again, or a message about an API key instead:** log in with your paid Claude account, not an API key. If you set an API key on your computer (a variable named `ANTHROPIC_API_KEY` or similar), remove it. The bot must use your plan, not bill an API account. Setup checks this for you.
 
 ## 5. Get the bot
 
@@ -211,6 +211,8 @@ Reset always asks you to confirm. It never touches your Claude login. To log out
 **Can my friends use my bot?** No. The bot answers only you. Each friend must set up their own copy, with their own Claude plan, LinkedIn account and Telegram bot. Send them this guide.
 
 **Does it cost money?** No, beyond your Claude plan. The bot uses your plan. There is no API bill.
+
+**Can I use my work Claude account (Team or Enterprise)?** It works, but the account belongs to your employer. Its admins can see the usage, and using it to run your personal LinkedIn may break company policy. Use a personal Pro or Max plan if you can.
 
 **Is my data shared?** No. It stays on your laptop. See section 1 for what goes to Claude and Telegram.
 

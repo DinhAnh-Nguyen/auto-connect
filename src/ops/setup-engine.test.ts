@@ -140,7 +140,7 @@ describe("setup", () => {
     expect(find(out, "billing-env")).toMatch(/^FAIL billing-env: .*ANTHROPIC_API_KEY/);
   });
 
-  it("stops at claude-plan before Telegram when Claude is logged out or not on Pro or Max", async () => {
+  it("stops at claude-plan before Telegram when Claude is logged out or uses an API key", async () => {
     const loggedOut = fake({ claudeAuth: { loggedIn: false } });
     expect(lines(await loggedOut.run()).at(-1)).toMatch(/^NEED_HUMAN claude-plan: .*\/login/);
     expect(loggedOut.s.http).toEqual([]);
