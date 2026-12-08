@@ -5,7 +5,14 @@
     "doc": "docs"
   },
   "scripts": {
-    "start": "tsx --env-file-if-exists=.env src/main.ts",
+    "serve": "tsx --env-file-if-exists=.env src/main.ts",
+    "start": "tsx --env-file-if-exists=.env src/ops/start.ts",
+    "stop": "tsx --env-file-if-exists=.env src/ops/stop.ts",
+    "update": "tsx --env-file-if-exists=.env src/ops/update.ts",
+    "doctor": "tsx --env-file-if-exists=.env src/ops/doctor.ts",
+    "setup": "tsx --env-file-if-exists=.env src/ops/setup.ts",
+    "reset": "tsx --env-file-if-exists=.env src/ops/reset.ts",
+    "status": "tsx --env-file-if-exists=.env src/ops/status.ts",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "test": "vitest run",
@@ -38,6 +45,7 @@
     "pre-commit": "npm run check"
   },
   "dependencies": {
+    "playwright-core": "^1.65.2",
     "tsx": "^4.23.15",
     "zod": "^4.6.7"
   }

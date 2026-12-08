@@ -37,6 +37,7 @@ function main(): void {
     sender: adapter?.sender ?? { send: () => Promise.resolve() },
     ownerChatId: tg?.ownerChatId ?? "",
     dailyCap: cfg.dailyCap,
+    searchCap: cfg.searchCap,
     draftNote: async (job, instruction) => {
       const res = await runner.draftNote({
         query: job.query,
@@ -53,7 +54,7 @@ function main(): void {
   const worker = createWorker({
     store,
     runner,
-    reporter: { notify: (job) => channel.report(job) },
+    reporter: { notify: (job) => channel.report(job), notice: (kind, job) => channel.notice(kind, job) },
     delay: demo ? () => new Promise((r) => setTimeout(r, 1500)) : humanDelay,
     threshold: cfg.threshold,
     dailyCap: cfg.dailyCap,
@@ -61,8 +62,8 @@ function main(): void {
   });
 
   const server = createServer(createApiHandler({ store, authToken: cfg.authToken }));
-  server.listen(cfg.port, () => {
-    console.log(`auto-connect listening on :${String(cfg.port)}`);
+  server.listen(cfg.port, cfg.host, () => {
+    console.log(`auto-connect listening on ${cfg.host}:${String(cfg.port)}`);
   });
 
   let working = false;

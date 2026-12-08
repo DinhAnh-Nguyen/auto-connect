@@ -4,8 +4,8 @@
 From a phone, with zero taps after speaking, Claude finds a person I met and sends them a LinkedIn connection request. It also saves them as a contact.
 
 ## Flow
-1. **Capture.** I send the query (name, company, context) to the Telegram bot by text or dictation (ADR-0011). The optional iOS Shortcut and the HTTP API take the same query.
-2. **Save contact.** (Shortcut only, optional) The Shortcut saves an iPhone contact from the query, with the note "met at X, <date>".
+1. **Capture.** I send the query (name, company, context) to the Telegram bot by text or dictation (ADR-0011). The HTTP API takes the same query. The iOS Shortcut (T9) is deferred: Telegram is the only channel for now.
+2. **Save contact.** (Deferred with T9; not part of the current flow.) The Shortcut would save an iPhone contact from the query, with the note "met at X, <date>".
 3. **Request.** The channel (or `POST /v1/connect` with a bearer token and `{ "query": "...", "note"?: "..." }`) enqueues a **job**. The bot replies "queued" right away, and the API replies `202 { jobId }` (ADR-0003).
 4. **Worker.** One job runs at a time, in order, from the SQLite queue (ADR-0005).
 5. **Resolve.** The worker runs `claude -p` with the resolve prompt. Claude uses web search and returns candidates, each with a filled-in **rubric**. The server computes **confidence** from the rubric with a pure function (ADR-0004).
@@ -39,16 +39,16 @@ On any checkpoint the worker stops, sets a `paused` flag in SQLite and sends an 
 A single SQLite file (`node:sqlite`, no dependencies) holds the jobs, the met log, the daily cap counter, the paused flag, idempotency keys and per-job timings. It is backed up nightly, encrypted, off the VM (ADR-0009).
 
 ## Non-goals (v0)
-- More than one user per server (others may **self-host** their own instance, see T8)
+- More than one user per server (others run their own copy on their own laptop, see T8 and ADR-0015)
 - Platforms other than LinkedIn
 - An Android app
 - Auto-generated connection notes
 - Screenshot capture as input
 
 ## Constraints
-- Free: Oracle Cloud always-free VM, Claude Code signed in with the owner's own Pro account, Playwright with a persistent Chrome profile.
+- Free: runs on the owner's own laptop (Windows or Mac, ADR-0015), Claude Code signed in with the owner's own Pro account, Playwright with a persistent Chrome profile.
 - Safety rails: `DAILY_CAP` (default 5), a random 5–15 s delay before each browser step (ADR-0013), stop and pause on checkpoint, a serial queue.
-- HTTPS via Caddy or a Cloudflare tunnel. Personal values (token, Telegram bot token and owner chat id, threshold, cap) live in `.env`. They are personal data that stay on the owner's server, in the spirit of PIPEDA.
+- The HTTP API listens on `127.0.0.1` only. Personal values (token, Telegram bot token and owner chat id, threshold, cap) live in `.env`. They are personal data that stay on the owner's server, in the spirit of PIPEDA.
 
 ## Open questions
 - **Resolve source (from T2).** WebSearch alone could not find an ordinary person (a student); it returned one wrong namesake, correctly marked `needs_confirmation`. Decide whether resolve also searches inside the logged-in LinkedIn session (adds browser actions to the daily budget), or whether the user can pass a profile URL directly.

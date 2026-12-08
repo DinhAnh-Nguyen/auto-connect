@@ -37,6 +37,7 @@ async function setup(opts: { strong?: boolean; runner?: Runner } = {}) {
     },
     ownerChatId: "1",
     dailyCap: 5,
+    searchCap: 15,
   });
   const runner: Runner = opts.runner ?? {
     resolve: () => Promise.resolve({ ok: true, value: JSON.stringify({ candidates: [candidate(opts.strong ?? true)] }) }),
@@ -47,7 +48,7 @@ async function setup(opts: { strong?: boolean; runner?: Runner } = {}) {
   const worker = createWorker({
     store,
     runner,
-    reporter: { notify: (job) => channel.report(job) },
+    reporter: { notify: (job) => channel.report(job), notice: (kind, job) => channel.notice(kind, job) },
     delay: () => Promise.resolve(),
     threshold: 0.85,
     dailyCap: 5,

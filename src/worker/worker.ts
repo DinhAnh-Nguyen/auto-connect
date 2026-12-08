@@ -70,9 +70,16 @@ export function createWorker(deps: WorkerDeps): Worker {
     if (failure === "auth_expired") {
       store.pause("claude auth expired");
       store.setStatus(id, "queued");
+      const job = store.getJob(id);
+      if (job) await reporter.notice?.("claude_logged_out", job);
       return;
     }
     const attempts = store.getJob(id)?.attempts ?? 0;
+    // Tell the owner once, on the first hit, so the retries stay quiet.
+    if (failure === "rate_limit" && attempts === 0) {
+      const job = store.getJob(id);
+      if (job) await reporter.notice?.("usage_limit", job);
+    }
     const wait = BACKOFF_MS[attempts];
     if (wait === undefined) {
       await finish(id, "error");

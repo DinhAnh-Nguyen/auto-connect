@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { ActOutcome, Runner, RunnerFailure, RunnerResult, SearchOutcome } from "./types.js";
 
 export const CLAUDE_TIMEOUT_MS = 4 * 60_000;
@@ -22,6 +23,26 @@ export function claudeModel(env: NodeJS.ProcessEnv = process.env): string {
 /** Tools each step may use; `claude -p` denies any tool not listed. */
 export const RESOLVE_TOOLS = "WebSearch,WebFetch";
 export const ACT_TOOLS = "mcp__playwright__*";
+/** Login probe: open one page and read it. No click, type or evaluate tools, no wildcard. */
+export const PROBE_TOOLS = "mcp__playwright__browser_navigate,mcp__playwright__browser_snapshot";
+
+/** The repo folder. Browser steps run with this as cwd so mcp.json's relative profile path always lands in the same place. */
+export const REPO_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+/** The bot's one browser profile, relative to the repo folder (matches --user-data-dir in mcp.json). */
+export const BROWSER_PROFILE_NAME = ".browser-profile";
+export const BROWSER_PROFILE_DIR = join(REPO_DIR, BROWSER_PROFILE_NAME);
+
+/** The repo's own MCP config (Playwright, persistent profile, headless). Browser steps use only this, never the user's global Claude config. */
+export const MCP_CONFIG_PATH = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "mcp.json");
+
+/** Arguments for one `claude -p` step. Browser steps get the repo MCP config in strict mode. */
+export function claudeArgs(prompt: string, tools: string, model: string = claudeModel()): string[] {
+  return [
+    "-p", prompt, "--output-format", "json", "--model", model,
+    ...(tools ? ["--allowedTools", tools] : []),
+    ...(tools.includes("mcp__playwright__") ? ["--mcp-config", MCP_CONFIG_PATH, "--strict-mcp-config"] : []),
+  ];
+}
 
 /**
  * The claude binary. CLAUDE_BIN wins. On Windows, execFile cannot run the npm `claude.cmd` shim,
@@ -135,8 +156,8 @@ function runClaude(prompt: string, tools: string, timeoutMs: number): Promise<Ru
   return new Promise((resolve) => {
     execFile(
       claudeBin(),
-      ["-p", prompt, "--output-format", "json", "--model", claudeModel(), ...(tools ? ["--allowedTools", tools] : [])],
-      { env: claudeEnv(), timeout: timeoutMs, maxBuffer: 10 * 1024 * 1024, windowsHide: true },
+      claudeArgs(prompt, tools),
+      { cwd: REPO_DIR, env: claudeEnv(), timeout: timeoutMs, maxBuffer: 10 * 1024 * 1024, windowsHide: true },
       (err, stdout, stderr) => {
         if (err && "killed" in err && err.killed) { resolve({ ok: false, failure: "timeout" }); return; }
         let result = "";

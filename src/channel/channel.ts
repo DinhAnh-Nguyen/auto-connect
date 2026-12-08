@@ -1,6 +1,7 @@
+import type { NoticeKind } from "../runner/types.js";
 import { enqueueConnect } from "../jobs/enqueue.js";
 import type { Job, Store } from "../store/store.js";
-import { ackReply, draftReply, followUpReply, parseCandidates, renderReply } from "./replies.js";
+import { ackReply, draftReply, followUpReply, parseCandidates, renderNotice, renderReply } from "./replies.js";
 import { computeWeeklySummary, renderSummary } from "./summary.js";
 import type { Channel, Inbound, Lang, Sender, Tap } from "./types.js";
 
@@ -9,6 +10,8 @@ export interface ChannelOptions {
   sender: Sender;
   ownerChatId: string;
   dailyCap: number;
+  /** Shown by /status. */
+  searchCap: number;
   /** Drafts an invitation note for a needs_note job; null when drafting failed. */
   draftNote?: (job: Job, instruction?: string) => Promise<string | null>;
   now?: () => Date;
@@ -38,6 +41,18 @@ const USAGE: Record<Lang, string> = {
   fr: "Dites-moi avec qui vous connecter sur LinkedIn : son nom, et où la personne travaille ou où vous vous êtes rencontrés.",
 };
 
+const HELP: Record<Lang, string> = {
+  en: "Send me a request and I'll connect you on LinkedIn. Examples:\n- Connect me with Jane Doe, a SAIT student I met at a hackathon\n- Add https://www.linkedin.com/in/jane-doe\n\nCommands: /status shows the queue, /resume restarts it after a pause.",
+  fr: "Envoyez-moi une demande et je vous connecte sur LinkedIn. Exemples :\n- Connecte-moi avec Jane Doe, étudiante au SAIT rencontrée à un hackathon\n- Ajoute https://www.linkedin.com/in/jane-doe\n\nCommandes : /status montre la file, /resume la relance après une pause.",
+};
+
+const NOT_PAUSED: Record<Lang, string> = { en: "The queue wasn't paused.", fr: "La file n'était pas en pause." };
+const RESUMED: Record<Lang, string> = { en: "Resumed. The queue is running again.", fr: "Reprise. La file tourne à nouveau." };
+const STATUS: Record<Lang, { paused: (reason: string) => string; running: string; unknown: string; connections: string; searches: string; queued: string }> = {
+  en: { paused: (r) => `Paused: ${r}.`, running: "Running.", unknown: "unknown", connections: "Connections today", searches: "Searches today", queued: "Queued" },
+  fr: { paused: (r) => `En pause : ${r}.`, running: "En cours.", unknown: "inconnue", connections: "Connexions aujourd'hui", searches: "Recherches aujourd'hui", queued: "En attente" },
+};
+
 export function createChannel(opts: ChannelOptions): Channel {
   const { store, sender, ownerChatId } = opts;
   const now = opts.now ?? (() => new Date());
@@ -63,11 +78,35 @@ export function createChannel(opts: ChannelOptions): Channel {
     await sender.send(draftReply(store.getJob(job.id) ?? job, job.lang, "typed"));
   };
 
+  /** Owner commands never create jobs and never answer an open question. Replies use the language of the last request. */
+  const runCommand = async (command: string, lang: Lang): Promise<void> => {
+    const say = (text: string): Promise<void> => sender.send({ text, urgent: false, buttons: [] });
+    if (command === "help" || command === "aide") return say(HELP[command === "aide" ? "fr" : lang]);
+    if (command === "resume") {
+      if (!store.isPaused()) return say(NOT_PAUSED[lang]);
+      store.resume();
+      return say(RESUMED[lang]);
+    }
+    const t = STATUS[lang];
+    const state = store.isPaused() ? t.paused(store.pauseReason() ?? t.unknown) : t.running;
+    const counts = [
+      `${t.connections}: ${String(store.capUsedToday())}/${String(opts.dailyCap)}`,
+      `${t.searches}: ${String(store.searchesToday())}/${String(opts.searchCap)}`,
+      `${t.queued}: ${String(store.queuedCount())}`,
+    ].join("\n");
+    return say(`${state}\n${counts}`);
+  };
+
   const channel: Channel = {
     async handleMessage(msg: Inbound) {
       if (msg.chatId !== ownerChatId) return;
       const query = msg.text.trim();
       const lang = detectLang(query);
+      const command = /^\/(resume|status|help|aide)(?:@\w+)?\s*$/i.exec(query)?.[1]?.toLowerCase();
+      if (command) {
+        await runCommand(command, store.lastJob()?.lang ?? "en");
+        return;
+      }
       const link = PROFILE_URL.exec(query)?.[0];
       const toHttps = (u: string): string => u.replace(/^http:/, "https:").replace(/\/?$/, "/");
 
@@ -150,6 +189,10 @@ export function createChannel(opts: ChannelOptions): Channel {
     async report(job: Job) {
       await sender.send(renderReply(job, job.lang));
       store.markPushed(job.id);
+    },
+
+    async notice(kind: NoticeKind, job: Job) {
+      await sender.send(renderNotice(kind, job.lang));
     },
 
     async sendWeeklySummary() {

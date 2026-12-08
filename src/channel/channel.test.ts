@@ -15,7 +15,7 @@ function setup() {
     },
   };
   const confirms: [number, string][] = [];
-  const channel = createChannel({ store, sender, ownerChatId: "42", dailyCap: 5 });
+  const channel = createChannel({ store, sender, ownerChatId: "42", dailyCap: 5, searchCap: 15 });
   channel.onConfirm = (id, url) => {
     confirms.push([id, url]);
   };
@@ -96,6 +96,43 @@ describe("channel", () => {
     await channel.report(store.getJob(job.id) as Job);
     expect(sent[0]?.urgent).toBe(true);
     expect(store.isPaused()).toBe(false);
+  });
+
+  it("checkpoint reply mentions /resume", async () => {
+    const { store, sent, channel } = setup();
+    const job = store.enqueue({ query: "x" });
+    store.setStatus(job.id, "checkpoint");
+    await channel.report(store.getJob(job.id) as Job);
+    expect(sent[0]?.text).toContain("/resume");
+  });
+
+  it("tells the owner how to log Claude back in, in English", async () => {
+    const { store, sent, channel } = setup();
+    const job = store.enqueue({ query: "x" });
+    await channel.notice("claude_logged_out", job);
+    const text = sent[0]?.text ?? "";
+    expect(text).toContain("claude");
+    expect(text).toContain("/login");
+    expect(text).toContain("/resume");
+    expect(sent[0]?.urgent).toBe(true);
+  });
+
+  it("tells the owner a usage limit needs no action, in French for a French job", async () => {
+    const { store, sent, channel } = setup();
+    await channel.handleMessage(msg("connecte avec Ada"));
+    await channel.notice("usage_limit", store.getJob(1) as Job);
+    expect(sent[1]?.text).toContain("aucune action");
+    await channel.notice("claude_logged_out", store.getJob(1) as Job);
+    expect(sent[2]?.text).toContain("/login");
+    expect(sent[2]?.text).toContain("/resume");
+  });
+
+  it("says usage limit needs no action in English", async () => {
+    const { store, sent, channel } = setup();
+    const job = store.enqueue({ query: "x" });
+    await channel.notice("usage_limit", job);
+    expect(sent[0]?.text).toContain("no action");
+    expect(sent[0]?.urgent).toBe(false);
   });
 
   it("replies in the language persisted on the job, and the summary uses the latest job's language", async () => {
@@ -234,6 +271,7 @@ describe("draft a note", () => {
       sender: { send: (r) => { sent.push(r); return Promise.resolve(); } },
       ownerChatId: "42",
       dailyCap: 5,
+      searchCap: 15,
       draftNote: (job, instruction) => { seen.push(job); asks.push(instruction); return Promise.resolve(draft); },
     });
     await channel.handleMessage(msg("connect me with Jane Doe, we met at the hackathon"));

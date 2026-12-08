@@ -1,3 +1,4 @@
+import type { NoticeKind } from "../runner/types.js";
 import type { Job } from "../store/store.js";
 import { guessName } from "./names.js";
 import type { Lang, Reply } from "./types.js";
@@ -52,7 +53,7 @@ const T = {
     noCandidates: (name: string | null) =>
       `I couldn't find ${name ?? "them"} yet. Which company or school are they at, or where did you meet? Just reply here and I'll search again. A LinkedIn profile link works too.`,
     checkpoint:
-      "URGENT: LinkedIn showed a checkpoint or captcha. The queue is paused. Solve it in the browser, then resume.",
+      "URGENT: LinkedIn showed a checkpoint or captcha. The queue is paused. On the laptop, run `npm run setup` (it opens LinkedIn in the bot's own window), solve the check there, then send /resume.",
     cap: "Daily cap reached. This request will wait for tomorrow.",
     paused: "The queue is paused, so this request is waiting.",
     error: (id: number) => `Something went wrong with request #${String(id)}.`,
@@ -87,7 +88,7 @@ const T = {
     noCandidates: (name: string | null) =>
       `Je n'ai pas encore trouvé ${name ?? "cette personne"}. Dans quelle entreprise ou école est-elle, ou où vous êtes-vous rencontrés ? Répondez ici et je cherche à nouveau. Un lien de profil LinkedIn marche aussi.`,
     checkpoint:
-      "URGENT : LinkedIn a demandé une vérification ou un captcha. La file est en pause. Résolvez-le dans le navigateur, puis reprenez.",
+      "URGENT : LinkedIn a demandé une vérification ou un captcha. La file est en pause. Sur l'ordinateur, lancez `npm run setup` (cela ouvre LinkedIn dans la fenêtre du bot), résolvez la vérification là, puis envoyez /resume.",
     cap: "Limite quotidienne atteinte. Cette demande attendra demain.",
     paused: "La file est en pause, la demande est donc en attente.",
     error: (id: number) => `Un problème est survenu avec la demande n°${String(id)}.`,
@@ -192,4 +193,36 @@ export function renderReply(job: Job, lang: Lang): Reply {
     case "error":
       return plain(t.error(job.id));
   }
+}
+
+const NOTICES: Record<Lang, Record<NoticeKind, Reply>> = {
+  en: {
+    claude_logged_out: {
+      text: "Claude is logged out, so the queue is paused. To fix it: open a terminal, run `claude`, type /login and sign in, then send /resume here.",
+      urgent: true,
+      buttons: [],
+    },
+    usage_limit: {
+      text: "Claude's usage limit is reached. I will retry later on my own, so no action is needed.",
+      urgent: false,
+      buttons: [],
+    },
+  },
+  fr: {
+    claude_logged_out: {
+      text: "Claude est déconnecté, la file est donc en pause. Pour corriger : ouvrez un terminal, lancez `claude`, tapez /login et connectez-vous, puis envoyez /resume ici.",
+      urgent: true,
+      buttons: [],
+    },
+    usage_limit: {
+      text: "La limite d'utilisation de Claude est atteinte. Je réessaierai plus tard tout seul, aucune action n'est nécessaire.",
+      urgent: false,
+      buttons: [],
+    },
+  },
+};
+
+/** The owner message for a pause or hold that has no job status of its own. */
+export function renderNotice(kind: NoticeKind, lang: Lang): Reply {
+  return NOTICES[lang][kind];
 }
