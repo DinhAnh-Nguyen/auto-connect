@@ -63,6 +63,14 @@ export interface PeopleStore {
   notesFor(personId: number): Note[];
   /** Full-text search over every note; each word must appear (prefix match). */
   searchNotes(query: string, limit?: number): Note[];
+  /** Case-insensitive substring match on the company. */
+  findByCompany(query: string, limit?: number): Person[];
+  /** Where and when we met, newest first. */
+  encountersFor(personId: number): { metOn: string; eventName: string | null }[];
+  /** Events whose folded name contains the query, newest first. */
+  findEvents(query: string, limit?: number): CrmEvent[];
+  /** Everyone met at one event, in the order we met them. */
+  peopleMetAt(eventId: number): Person[];
 }
 
 interface PersonRow {
@@ -196,6 +204,40 @@ export function openPeopleStore(db: DatabaseSync, now: () => Date = () => new Da
     notesFor(personId) {
       const rows = db.prepare("SELECT * FROM notes WHERE person_id = ? ORDER BY created_at DESC, id DESC").all(personId) as unknown as NoteRow[];
       return rows.map(toNote);
+    },
+    findByCompany(query, limit = 5) {
+      const q = query.trim().toLowerCase();
+      if (!q) return [];
+      const rows = db
+        .prepare("SELECT * FROM people WHERE lower(company) LIKE ? ESCAPE '\\' ORDER BY updated_at DESC, id LIMIT ?")
+        .all(`%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`, limit) as unknown as PersonRow[];
+      return rows.map(toPerson);
+    },
+    encountersFor(personId) {
+      const rows = db
+        .prepare(
+          `SELECT encounters.met_on, events.name AS event_name FROM encounters LEFT JOIN events ON events.id = encounters.event_id
+           WHERE encounters.person_id = ? ORDER BY encounters.met_on DESC, encounters.id DESC`,
+        )
+        .all(personId) as { met_on: string; event_name: string | null }[];
+      return rows.map((r) => ({ metOn: r.met_on, eventName: r.event_name }));
+    },
+    findEvents(query, limit = 5) {
+      const q = fold(query);
+      if (!q) return [];
+      const rows = db
+        .prepare("SELECT id, name, held_on FROM events WHERE name_folded LIKE ? ESCAPE '\\' ORDER BY held_on DESC, id DESC LIMIT ?")
+        .all(`%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`, limit) as { id: number; name: string; held_on: string }[];
+      return rows.map((r) => ({ id: r.id, name: r.name, heldOn: r.held_on }));
+    },
+    peopleMetAt(eventId) {
+      const rows = db
+        .prepare(
+          `SELECT people.* FROM people WHERE id IN (SELECT person_id FROM encounters WHERE event_id = ?)
+           ORDER BY (SELECT MIN(id) FROM encounters WHERE event_id = ? AND person_id = people.id)`,
+        )
+        .all(eventId, eventId) as unknown as PersonRow[];
+      return rows.map(toPerson);
     },
     searchNotes(query, limit = 10) {
       const match = ftsQuery(query);

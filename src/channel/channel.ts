@@ -31,6 +31,8 @@ export interface CrmChat {
   handleTap(data: string): Promise<boolean>;
 }
 
+const BUILT_IN = new Set(["resume", "status", "help", "aide"]);
+
 /** A message the router couldn't place, kept until the owner taps Look up or Connect. */
 const ASK_KEY = "chat.pending_ask";
 const PendingAskSchema = z.object({ text: z.string(), lang: z.enum(["en", "fr"]), chatId: z.string(), messageId: z.string() });
@@ -53,7 +55,7 @@ function askIntentReply(lang: Lang, canLookUp: boolean): Reply {
 /** Requests are free text: Claude pulls out the person in Resolve. Very short messages ("hi") get usage help. */
 const MIN_WORDS = 3;
 const PROFILE_URL = /https?:\/\/(?:[a-z]{2,3}\.)?linkedin\.com\/in\/[A-Za-z0-9\-_%]+\/?/i;
-const FRENCH = /(^|\s)(connecte[rz]?|avec|bonjour|salut|merci|svp|s'il|rencontr\S*|je|nous|elle|étudiant\S*)(?=\s|[,.!?]|$)/i;
+const FRENCH = /(^|\s)(connecte[rz]?|avec|bonjour|salut|merci|svp|s'il|rencontr\S*|je|nous|elle|étudiant\S*|qu'est-ce|j'ai|ai-je|rappelle-moi|retiens|dis-moi|parle-moi|quoi|qui|à|pour)(?=\s|[,.!?]|$)/i;
 
 /** A message that starts like a new request is never taken as the answer to an open question. */
 const NEW_REQUEST = /^\W*(?:(?:hi|hey|hello|bonjour|salut)\b\W*)?(?:(?:could|can|would) you\s+|please\s+)?(?:connect me (?:with|to)|add|find|connecte[rz]?-moi avec|ajoute|trouve)\b/i;
@@ -166,9 +168,18 @@ export function createChannel(opts: ChannelOptions): Channel {
       if (msg.chatId !== ownerChatId) return;
       const query = msg.text.trim();
       const lang = detectLang(query);
-      const command = /^\/(resume|status|help|aide)(?:@\w+)?\s*$/i.exec(query)?.[1]?.toLowerCase();
-      if (command) {
-        await runCommand(command, store.lastJob()?.lang ?? "en");
+      const slash = /^\/([a-z]+)(?:@\w+)?(?:\s+([\s\S]*))?$/i.exec(query);
+      if (slash) {
+        const name = (slash[1] ?? "").toLowerCase();
+        const args = (slash[2] ?? "").trim();
+        const cmdLang = store.lastJob()?.lang ?? "en";
+        if (BUILT_IN.has(name) && args === "") {
+          await runCommand(name, cmdLang);
+          return;
+        }
+        // CRM commands take their language from the text when there is some, else from the last request.
+        if (opts.crm && (await opts.crm.handleCommand(name, args, detectLang(args) === "fr" ? "fr" : cmdLang))) return;
+        await sender.send({ text: HELP[cmdLang], urgent: false, buttons: [] });
         return;
       }
       const link = PROFILE_URL.exec(query)?.[0];

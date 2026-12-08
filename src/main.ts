@@ -10,6 +10,10 @@ import { loadConfig } from "./config.js";
 import { confirmJob } from "./jobs/confirm.js";
 import { createClaudeRunner } from "./runner/claude.js";
 import { createDemoRunner } from "./runner/demo.js";
+import { createCrmChat } from "./crm/chat.js";
+import { createExtractTask, queueExtract } from "./crm/memory.js";
+import { openDatabase } from "./store/db.js";
+import { openPeopleStore } from "./store/people.js";
 import { openStore } from "./store/store.js";
 import { createWorker, humanDelay } from "./worker/worker.js";
 
@@ -24,7 +28,10 @@ function main(): void {
     console.log("DEMO_MODE: fake runner, data/demo.db, no Claude, no browser, no LinkedIn");
   }
   if (cfg.dbPath !== ":memory:") mkdirSync(dirname(cfg.dbPath), { recursive: true });
-  const store = openStore({ path: cfg.dbPath, timeZone: cfg.timeZone });
+  // One connection for the queue and the CRM, so both see the same migrated file (ADR-0016).
+  const db = openDatabase(cfg.dbPath);
+  const store = openStore({ path: cfg.dbPath, db, timeZone: cfg.timeZone });
+  const people = openPeopleStore(db);
   const abort = new AbortController();
 
   // Telegram is optional: without its env vars the API and worker still run, with a silent channel.
@@ -32,9 +39,12 @@ function main(): void {
   const tg = useTelegram ? loadTelegramConfig(process.env) : undefined;
   const adapter = tg && createTelegramAdapter(tg);
   const runner = demo ? createDemoRunner() : createClaudeRunner();
+  const sender = adapter?.sender ?? { send: () => Promise.resolve() };
+  const crm = createCrmChat({ db, store, people, sender, timeZone: cfg.timeZone });
   const channel = createChannel({
+    crm,
     store,
-    sender: adapter?.sender ?? { send: () => Promise.resolve() },
+    sender,
     ownerChatId: tg?.ownerChatId ?? "",
     dailyCap: cfg.dailyCap,
     searchCap: cfg.searchCap,
@@ -59,6 +69,12 @@ function main(): void {
     threshold: cfg.threshold,
     dailyCap: cfg.dailyCap,
     searchCap: cfg.searchCap,
+    tasks: {
+      extract: createExtractTask({ db, store, people, runner, sender, timeZone: cfg.timeZone }),
+    },
+    afterConnect: (job) => {
+      queueExtract(store, job);
+    },
   });
 
   const server = createServer(createApiHandler({ store, authToken: cfg.authToken }));
