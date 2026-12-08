@@ -53,6 +53,7 @@ Setup exits with code 0 only when every line is `OK`.
 | `git` | Git is installed | Install it, then run again |
 | `claude-cli` | The `claude` command exists | Install Claude Code, then run again |
 | `billing-env` | No API-billing variable is set, so Claude uses the subscription | Owner removes the variable named in the message |
+| `claude-plan` | Claude is logged in with a paid claude.ai subscription (Pro, Max, Team or Enterprise), not an API key or the free plan | `NEED_HUMAN`: owner runs `claude`, types `/login`, then run again. `FAIL`: relay the message (log out of the API key, or upgrade the plan) |
 | `telegram-token` | Telegram accepts the bot token | `NEED_HUMAN`: the owner opens Telegram, messages @BotFather, sends `/newbot` and gives you the token. Run again with `--telegram-token <token>`. `FAIL`: the token was wrong. Get it again |
 | `telegram-message` | Setup read the owner's chat ID | `NEED_HUMAN`: the owner sends any message (such as "hi") to the new bot. Setup waits 5 minutes, then asks to run again |
 | `linkedin-login` | The bot's own browser is logged in to LinkedIn | `NEED_HUMAN`: a browser window opens. The owner logs in there, including 2FA or a verification code, until the feed shows. Setup waits 5 minutes. Nobody should click anything else |
@@ -63,7 +64,7 @@ Setup exits with code 0 only when every line is `OK`.
 | `healthz` | The bot answers on the laptop | Run `npm run start` |
 | `ready` | The "✅ auto-connect is ready" message went out | `FAIL`: run `npm run doctor` to see why |
 
-`npm run doctor` re-runs the checks without changing anything. Its steps are `node`, `git`, `claude-cli`, `billing-env`, `claude-answers`, `telegram-send`, `healthz` and `linkedin-login`.
+`npm run doctor` re-runs the checks without changing anything. Its steps are `node`, `git`, `claude-cli`, `billing-env`, `claude-plan`, `claude-answers`, `telegram-send`, `healthz` and `linkedin-login`.
 
 ## Other commands
 

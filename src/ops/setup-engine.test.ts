@@ -17,6 +17,8 @@ interface Opts {
   loginSucceeds?: boolean;
   noChrome?: boolean;
   answers?: string[];
+  /** What `claude auth status` reports. */
+  claudeAuth?: Record<string, unknown>;
 }
 
 function fake(o: Opts = {}) {
@@ -46,6 +48,7 @@ function fake(o: Opts = {}) {
       if (o.noBinaries) return Promise.reject(new Error("ENOENT"));
       if (cmd === "node") return Promise.resolve(ok("v22.3.0"));
       if (cmd === "git") return Promise.resolve(ok("git version 2.45"));
+      if (args[0] === "auth") return Promise.resolve(ok(JSON.stringify(o.claudeAuth ?? { loggedIn: true, authMethod: "claude.ai", subscriptionType: "max" })));
       return Promise.resolve(args[0] === "--version" ? ok("2.1.0") : ok("pong"));
     },
     http: (url, init) => {
@@ -135,6 +138,15 @@ describe("setup", () => {
   it("fails when an API billing variable is set", async () => {
     const out = lines(await fake({ env: { ANTHROPIC_API_KEY: "sk-x" } }).run());
     expect(find(out, "billing-env")).toMatch(/^FAIL billing-env: .*ANTHROPIC_API_KEY/);
+  });
+
+  it("stops at claude-plan before Telegram when Claude is logged out or uses an API key", async () => {
+    const loggedOut = fake({ claudeAuth: { loggedIn: false } });
+    expect(lines(await loggedOut.run()).at(-1)).toMatch(/^NEED_HUMAN claude-plan: .*\/login/);
+    expect(loggedOut.s.http).toEqual([]);
+    const apiKey = fake({ claudeAuth: { loggedIn: true, authMethod: "api_key" } });
+    expect(lines(await apiKey.run()).at(-1)).toMatch(/^FAIL claude-plan: /);
+    expect(apiKey.s.http).toEqual([]);
   });
 
   it("fails with a fix on a bad Telegram token and does not wait for a message", async () => {
