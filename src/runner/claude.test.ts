@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { claudeBin, claudeEnv, claudeModel, cleanNote, NOTE_MAX, classifyFailure, parseSearchReply, failureFromOutput, parseActReply, claudeArgs, ACT_TOOLS, RESOLVE_TOOLS, MCP_CONFIG_PATH } from "./claude.js";
+import { claudeBin, claudeEnv, claudeModel, cleanNote, NOTE_MAX, classifyFailure, parseSearchReply, failureFromOutput, parseActReply, claudeArgs, ACT_TOOLS, PROBE_TOOLS, RESOLVE_TOOLS, MCP_CONFIG_PATH } from "./claude.js";
 
 describe("parseActReply", () => {
   it.each([
@@ -79,6 +79,14 @@ describe("claudeArgs", () => {
     expect(args[i + 1]).toBe(MCP_CONFIG_PATH);
     expect(args).toContain("--strict-mcp-config");
     expect(args).toContain("--allowedTools");
+  });
+
+  it("the login probe may only navigate and read: no wildcard, no click or type tools", () => {
+    const args = claudeArgs("go", PROBE_TOOLS);
+    const allowed = (args[args.indexOf("--allowedTools") + 1] ?? "").split(",");
+    expect(allowed).toEqual(["mcp__playwright__browser_navigate", "mcp__playwright__browser_snapshot"]);
+    expect(PROBE_TOOLS).not.toMatch(/\*|click|type|fill|evaluate|press|run_code/);
+    expect(args).toContain("--strict-mcp-config");
   });
 
   it("leaves non-browser steps without MCP flags", () => {

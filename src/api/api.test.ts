@@ -37,6 +37,7 @@ async function setup(opts: { strong?: boolean; runner?: Runner } = {}) {
     },
     ownerChatId: "1",
     dailyCap: 5,
+    searchCap: 15,
   });
   const runner: Runner = opts.runner ?? {
     resolve: () => Promise.resolve({ ok: true, value: JSON.stringify({ candidates: [candidate(opts.strong ?? true)] }) }),

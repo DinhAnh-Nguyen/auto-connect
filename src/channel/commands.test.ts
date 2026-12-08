@@ -78,4 +78,26 @@ describe("owner commands", () => {
     expect(store.isPaused()).toBe(true);
     expect(sent).toHaveLength(0);
   });
+
+  it("/status counts only queued jobs, not the one running", async () => {
+    const { store, sent, channel } = setup();
+    await channel.handleMessage(msg("Connect me with Jane Doe from SAIT", "42", "1"));
+    await channel.handleMessage(msg("Connect me with John Roe from SAIT", "42", "2"));
+    const first = store.lastJob();
+    if (first) store.setStatus(first.id - 1, "running");
+    sent.length = 0;
+    await channel.handleMessage(msg("/status", "42", "3"));
+    expect(sent[0]?.text).toContain("Queued: 1");
+  });
+
+  it("/status and /resume answer in French when the last request was French", async () => {
+    const { store, sent, channel } = setup();
+    await channel.handleMessage(msg("Connecte-moi avec Jane Doe de SAIT", "42", "1"));
+    store.pause("checkpoint");
+    sent.length = 0;
+    await channel.handleMessage(msg("/status", "42", "2"));
+    expect(sent[0]?.text).toBe("En pause : checkpoint.\nConnexions aujourd'hui: 0/5\nRecherches aujourd'hui: 0/15\nEn attente: 1");
+    await channel.handleMessage(msg("/resume", "42", "3"));
+    expect(sent[1]?.text).toBe("Reprise. La file tourne à nouveau.");
+  });
 });

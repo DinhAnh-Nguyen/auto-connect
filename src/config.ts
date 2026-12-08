@@ -1,12 +1,16 @@
 import { z } from "zod";
 import { parseEnv, type Env } from "./env.js";
 
+/** Safe starting caps. Setup writes these into a new .env, so there is one source. */
+export const DEFAULT_DAILY_CAP = 5;
+export const DEFAULT_SEARCH_CAP = 15;
+
 const Schema = z.object({
   AUTH_TOKEN: z.string().min(16, "must be at least 16 characters"),
   HOST: z.string().min(1).default("127.0.0.1"),
   PORT: z.coerce.number().int().min(1).max(65535).default(8787),
-  DAILY_CAP: z.coerce.number().int().min(0).default(5),
-  SEARCH_CAP: z.coerce.number().int().min(0).default(15),
+  DAILY_CAP: z.coerce.number().int().min(0).default(DEFAULT_DAILY_CAP),
+  SEARCH_CAP: z.coerce.number().int().min(0).default(DEFAULT_SEARCH_CAP),
   CONFIDENCE_THRESHOLD: z.coerce.number().min(0).max(1).default(0.85),
   TIMEZONE: z.string().default("UTC"),
   DB_PATH: z.string().default("data/auto-connect.db"),

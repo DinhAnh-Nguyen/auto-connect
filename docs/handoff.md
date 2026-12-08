@@ -176,7 +176,7 @@ It checks everything and changes nothing. Each problem comes with a one-line fix
 
 | The bot says | What to do |
 |---|---|
-| "URGENT: LinkedIn showed a checkpoint or captcha. The queue is paused. Solve it in the browser, then send /resume." | LinkedIn wants to check that you are a person. Open LinkedIn in your normal browser and finish any check it shows. Then run `npm run doctor`. If it says LinkedIn is logged out, run `npm run setup` and log in again in the window it opens. Then send `/resume` |
+| "URGENT: LinkedIn showed a checkpoint or captcha. The queue is paused. On the laptop, run `npm run setup` (it opens LinkedIn in the bot's own window), solve the check there, then send /resume." | LinkedIn wants to check that you are a person. The bot's browser is hidden, so you cannot solve it there while the bot runs. On the laptop, open a terminal in the project folder and run `npm run setup`. It opens LinkedIn in the bot's own window. Finish the check in that window and wait for your feed. Then send `/resume` |
 | "Claude is logged out, so the queue is paused. To fix it: open a terminal, run `claude`, type /login and sign in, then send /resume here." | Do exactly that |
 | "Claude's usage limit is reached. I will retry later on my own, so no action is needed." | Wait. The bot tries again later |
 | "Daily cap reached. This request will wait for tomorrow." | Wait until tomorrow. The cap protects your account |
