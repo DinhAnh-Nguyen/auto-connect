@@ -1,5 +1,6 @@
 import {
   billingStep,
+  claudePlanStep,
   claudeCliStep,
   fail,
   gitStep,
@@ -125,7 +126,7 @@ export async function runSetup(deps: SetupDeps, opts: SetupOptions): Promise<Ste
   const stop = (r: StepResult): StepResult[] => [...results, r];
   const emit = (r: StepResult): void => opts.emit?.(r);
 
-  for (const step of [await nodeStep(deps), await gitStep(deps), await claudeCliStep(deps), billingStep(deps)]) {
+  for (const step of [await nodeStep(deps), await gitStep(deps), await claudeCliStep(deps), billingStep(deps), await claudePlanStep(deps)]) {
     if (step.status !== "OK") return stop(step);
     results.push(step);
   }

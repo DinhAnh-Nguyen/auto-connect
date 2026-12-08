@@ -23,7 +23,7 @@ You tell a Telegram bot who you just met. It finds them on LinkedIn and sends th
 ## 2. What you need
 
 - A Windows or Mac laptop.
-- A Claude Pro or Max plan (any plan that includes Claude Code).
+- A Claude Pro or Max plan. Setup checks this and stops if you are on another plan or logged in with an API key.
 - A LinkedIn account.
 - Google Chrome on the laptop (the login window uses it).
 - Telegram on your phone.

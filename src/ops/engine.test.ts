@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import { formatStep, runDoctor, runStatus, type CommandResult, type OpsDeps, type StepResult } from "./engine.js";
 
 const ok = (stdout = ""): CommandResult => ({ code: 0, stdout, stderr: "" });
+/** What `claude auth status` prints (JSON). */
+const authStatus = (s: Record<string, unknown>): CommandResult => ok(JSON.stringify(s));
 
 interface Opts {
   cmds?: Record<string, CommandResult>;
@@ -20,12 +22,19 @@ interface Fake {
 
 function fake(o: Opts = {}): Fake {
   const f: Fake = { deps: undefined as never, http: [], probeCalls: 0 };
-  const cmds: Record<string, CommandResult> = { node: ok("v22.3.0"), git: ok("git version 2.45"), "claude --version": ok("2.1.0"), claude: ok("pong"), ...o.cmds };
+  const cmds: Record<string, CommandResult> = {
+    node: ok("v22.3.0"),
+    git: ok("git version 2.45"),
+    "claude --version": ok("2.1.0"),
+    "claude auth": authStatus({ loggedIn: true, authMethod: "claude.ai", subscriptionType: "pro" }),
+    claude: ok("pong"),
+    ...o.cmds,
+  };
   f.deps = {
     env: o.env ?? { TELEGRAM_BOT_TOKEN: "123:abc", TELEGRAM_OWNER_CHAT_ID: "42", PORT: "8787" },
     run: (cmd, args) => {
       if (o.noBinaries) return Promise.reject(new Error("ENOENT"));
-      const key = cmd === "claude" && args[0] === "--version" ? "claude --version" : cmd;
+      const key = cmd === "claude" && (args[0] === "--version" || args[0] === "auth") ? `claude ${args[0]}` : cmd;
       const r = cmds[key];
       return r ? Promise.resolve(r) : Promise.reject(new Error("ENOENT"));
     },
@@ -49,8 +58,35 @@ const find = (out: string[], step: string): string => out.find((l) => l.includes
 describe("doctor", () => {
   it("prints OK for every check on a healthy install", async () => {
     expect(lines(await runDoctor(fake().deps))).toEqual([
-      "OK node", "OK git", "OK claude-cli", "OK billing-env", "OK claude-answers", "OK telegram-send", "OK healthz", "OK linkedin-login",
+      "OK node", "OK git", "OK claude-cli", "OK billing-env", "OK claude-plan", "OK claude-answers", "OK telegram-send", "OK healthz", "OK linkedin-login",
     ]);
+  });
+
+  it("accepts a Max plan", async () => {
+    const out = lines(await runDoctor(fake({ cmds: { "claude auth": authStatus({ loggedIn: true, authMethod: "claude.ai", subscriptionType: "max" }) } }).deps));
+    expect(find(out, "claude-plan")).toBe("OK claude-plan");
+  });
+
+  it("asks the human to log in to Claude when logged out", async () => {
+    const out = lines(await runDoctor(fake({ cmds: { "claude auth": authStatus({ loggedIn: false }) } }).deps));
+    expect(find(out, "claude-plan")).toMatch(/^NEED_HUMAN claude-plan: .*\/login/);
+  });
+
+  it("fails when Claude is logged in with an API key, which bills per request", async () => {
+    const out = lines(await runDoctor(fake({ cmds: { "claude auth": authStatus({ loggedIn: true, authMethod: "api_key", subscriptionType: null }) } }).deps));
+    expect(find(out, "claude-plan")).toMatch(/^FAIL claude-plan: .*\/logout.*Pro or Max/);
+  });
+
+  it("fails when the subscription is not Pro or Max, naming the plan it found", async () => {
+    const out = lines(await runDoctor(fake({ cmds: { "claude auth": authStatus({ loggedIn: true, authMethod: "claude.ai", subscriptionType: "free" }) } }).deps));
+    expect(find(out, "claude-plan")).toMatch(/^FAIL claude-plan: .*free.*Pro or Max/);
+  });
+
+  it("fails with an update fix when the login status cannot be read", async () => {
+    for (const stdout of ["not json", "null", "42"]) {
+      const out = lines(await runDoctor(fake({ cmds: { "claude auth": ok(stdout) } }).deps));
+      expect(find(out, "claude-plan")).toMatch(/^FAIL claude-plan: .*claude update/);
+    }
   });
 
   it("fails with one plain fix when Node is too old", async () => {

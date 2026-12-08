@@ -7,9 +7,9 @@ import { API_BILLING_VARS } from "../runner/claude.js";
  *   FAIL <step>: <fix>
  *
  * Stable step names (the agent guide reuses this list). Later commands add steps, never rename these:
- *   doctor: node, git, claude-cli, billing-env, claude-answers, telegram-send, healthz, linkedin-login
+ *   doctor: node, git, claude-cli, billing-env, claude-plan, claude-answers, telegram-send, healthz, linkedin-login
  *   status: bot-running
- *   setup: node, git, claude-cli, billing-env, telegram-token, telegram-message, linkedin-login, then the doctor steps (healthz left out) and ready
+ *   setup: node, git, claude-cli, billing-env, claude-plan, telegram-token, telegram-message, linkedin-login, then the doctor steps (healthz left out) and ready
  *   service (see service.ts): autostart, start, stop, git-pull, npm-ci
  *   reset (see reset-engine.ts): reset, reset-confirm, stop, reset-linkedin, reset-data, reset-env, autostart-removed, claude-login-kept
  * To add a command, write `async function runX(deps, opts): Promise<StepResult[]>` composed of the steps below.
@@ -84,6 +84,32 @@ export function billingStep(deps: OpsDeps): StepResult {
     : fail("billing-env", `Remove ${set.join(", ")} from your environment so Claude uses your subscription, not API billing.`);
 }
 
+const SUBSCRIPTION_PLANS = new Set(["pro", "max"]);
+
+/** Reads `claude auth status` (JSON) so the bot only ever runs on a Pro or Max subscription, never per-request billing. */
+export async function claudePlanStep(deps: OpsDeps): Promise<StepResult> {
+  const r = await tryRun(deps, claudeBinary(deps), ["auth", "status"]);
+  const unreadable = fail("claude-plan", "Could not read your Claude login. Run `claude update` in a terminal, then run this again.");
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(r?.stdout ?? "");
+  } catch {
+    return unreadable;
+  }
+  if (typeof parsed !== "object" || parsed === null) return unreadable;
+  const s = parsed as { loggedIn?: unknown; authMethod?: unknown; subscriptionType?: unknown };
+  if (s.loggedIn !== true) {
+    return needHuman("claude-plan", "Open a terminal, run `claude`, type /login and sign in with your Claude Pro or Max account, then run this again.");
+  }
+  if (s.authMethod !== "claude.ai") {
+    return fail("claude-plan", "Claude is logged in with an API key, which is billed per request. Run `claude`, type /logout, then /login with your Claude Pro or Max account.");
+  }
+  const plan = typeof s.subscriptionType === "string" ? s.subscriptionType : "unknown";
+  return SUBSCRIPTION_PLANS.has(plan)
+    ? ok("claude-plan")
+    : fail("claude-plan", `This Claude login is on the ${plan} plan, and auto-connect needs Pro or Max. Upgrade at claude.ai/upgrade, then run this again.`);
+}
+
 async function claudeAnswersStep(deps: OpsDeps): Promise<StepResult> {
   const r = await tryRun(deps, claudeBinary(deps), ["-p", "Reply with the single word: pong"]);
   return r?.code === 0 && r.stdout.trim() !== ""
@@ -138,6 +164,7 @@ export async function runDoctor(deps: OpsDeps): Promise<StepResult[]> {
     await gitStep(deps),
     await claudeCliStep(deps),
     billingStep(deps),
+    await claudePlanStep(deps),
     await claudeAnswersStep(deps),
     await telegramSendStep(deps),
     await healthzStep(deps),
