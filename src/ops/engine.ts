@@ -11,6 +11,7 @@ import { API_BILLING_VARS } from "../runner/claude.js";
  *   status: bot-running
  *   setup: node, git, claude-cli, billing-env, telegram-token, telegram-message, linkedin-login, then the doctor steps (healthz left out) and ready
  *   service (see service.ts): autostart, start, stop, git-pull, npm-ci
+ *   reset (see reset-engine.ts): reset, reset-confirm, stop, reset-linkedin, reset-data, reset-env, autostart-removed, claude-login-kept
  * To add a command, write `async function runX(deps, opts): Promise<StepResult[]>` composed of the steps below.
  */
 export type StepStatus = "OK" | "NEED_HUMAN" | "FAIL";

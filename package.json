@@ -11,6 +11,7 @@
     "update": "tsx --env-file-if-exists=.env src/ops/update.ts",
     "doctor": "tsx --env-file-if-exists=.env src/ops/doctor.ts",
     "setup": "tsx --env-file-if-exists=.env src/ops/setup.ts",
+    "reset": "tsx --env-file-if-exists=.env src/ops/reset.ts",
     "status": "tsx --env-file-if-exists=.env src/ops/status.ts",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
