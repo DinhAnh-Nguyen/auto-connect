@@ -8,6 +8,7 @@ import type { ServiceDeps } from "./service.js";
 import { createInterface } from "node:readline/promises";
 import { chromium } from "playwright-core";
 import { runSetup, parseSetupArgs, SETUP_HELP, type SetupDeps } from "./setup-engine.js";
+import { runReset, parseResetArgs, RESET_HELP } from "./reset-engine.js";
 import { claudeArgs, ACT_TOOLS, claudeBin, claudeEnv } from "../runner/claude.js";
 import { formatStep, type CommandResult, type LoginState, type OpsDeps, type StepResult } from "./engine.js";
 
@@ -104,7 +105,7 @@ export function realServiceDeps(): ServiceDeps {
         await mkdir(dirname(p), { recursive: true });
         await writeFile(p, c, "utf8");
       },
-      remove: (p) => rm(p, { force: true }),
+      remove: (p) => rm(p, { force: true, recursive: true }),
     },
     spawnDetached,
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
@@ -143,6 +144,18 @@ export async function mainSetup(argv: string[]): Promise<void> {
     return;
   }
   const results = await runSetup(realSetupDeps(), { ...opts, emit: (r) => { console.log(formatStep(r)); } });
+  for (const r of results) console.log(formatStep(r));
+  process.exitCode = results.every((r) => r.status === "OK") ? 0 : 1;
+}
+
+/** Entry for `npm run reset`: asks first unless --yes. */
+export async function mainReset(argv: string[]): Promise<void> {
+  const opts = parseResetArgs(argv);
+  if (opts.help) {
+    console.log(RESET_HELP);
+    return;
+  }
+  const results = await runReset(realSetupDeps(), { ...opts, say: (l) => { console.log(l); } });
   for (const r of results) console.log(formatStep(r));
   process.exitCode = results.every((r) => r.status === "OK") ? 0 : 1;
 }
