@@ -50,15 +50,17 @@ On the VM, `claude -p` + Playwright MCP connects with one real person by hand.
 - [ ] checkpoint push is high priority
 - [ ] weekly summary (p95 latency, confirmation rate, errors, cap use) computed from the store and tested
 
-### T8: Setup, reset and HTTPS (self-host)
-- [ ] `setup.sh` takes a fresh Oracle VM to a running service (systemd) with HTTPS in about 15 minutes, using the self-host owner's own Claude login and LinkedIn
-- [ ] Cloudflare tunnel, no open inbound ports; systemd `Restart=always`; healthchecks.io ping
-- [ ] daily canary (plain Playwright, no clicks) → pause + push when logged out
-- [ ] nightly `VACUUM INTO` → age-encrypted → Oracle Object Storage, keeps 14; `reset.sh --restore`
-- [ ] `reset.sh` clears the paused flag and can optionally wipe the DB/profile
-- [ ] README self-host guide; no personal values anywhere in the repo
+### T8: Self-setup on a laptop (laptop-only, no VM)
+Replaces the VM plan. See [ADR-0015](../adr/0015-laptop-only-self-hosting.md) and the guides [handoff.md](../handoff.md) and [agent-setup.md](../agent-setup.md).
+- [ ] `npm run setup` (flags `--telegram-token`, `--yes`, `--autostart`), `doctor`, `start`, `stop`, `status`, `update` and `reset`, each printing `OK` / `NEED_HUMAN` / `FAIL` lines
+- [ ] auto-start at login: Task Scheduler on Windows, launchd on Mac
+- [ ] Telegram `/resume`, `/status` and `/help`; every pause sends a fix-it message
+- [ ] HTTP API on `127.0.0.1` by default; Playwright from the repo's `mcp.json`
+- [ ] guides for people and agents; README first-line callout "Set up auto-connect for me."
+- [ ] a Mac user does one real walkthrough (the guide records "Mac tested by")
 
-### T9: iOS Shortcuts
+### T9: iOS Shortcuts (deferred)
+Deferred: Telegram is the only channel for now. The checklist below is kept for later.
 - [ ] `shortcut/README.md` with build steps for the main Shortcut (dictate → save contact → POST /v1/connect with Idempotency-Key → show "queued")
 - [ ] confirm Shortcut (URL input → POST /v1/connect/confirm)
 - [ ] manual end-to-end test recorded: one real connection plus one confirm

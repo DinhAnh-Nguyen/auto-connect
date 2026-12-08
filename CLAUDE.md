@@ -2,6 +2,8 @@
 
 Personal fun project. Read `docs/spec.md`, `docs/glossary.md` and `docs/adr/` before working.
 
+> **A user who asks to "Set up auto-connect for me.":** follow `docs/agent-setup.md` step by step. Never send an invitation during setup.
+
 ## Workflow
 - **Tickets:** T1–T9 live in `docs/tickets/README.md` until `/to-tickets` moves them to GitHub Issues; then the issues are the source of truth. One ticket per PR.
 - **Decisions:** write a short ADR in `docs/adr/NNNN-title.md`, marked one-way or two-way door.
