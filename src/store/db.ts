@@ -1,0 +1,22 @@
+import { DatabaseSync } from "node:sqlite";
+import { migrate } from "./migrations.js";
+
+/** Opens the SQLite file (or ":memory:") and upgrades its schema. One connection is shared by every store. */
+export function openDatabase(path: string): DatabaseSync {
+  const db = new DatabaseSync(path);
+  migrate(db);
+  return db;
+}
+
+/** Runs `work` in one transaction: all of it lands, or none of it does. */
+export function inTransaction<T>(db: DatabaseSync, work: () => T): T {
+  db.exec("BEGIN");
+  try {
+    const result = work();
+    db.exec("COMMIT");
+    return result;
+  } catch (e) {
+    db.exec("ROLLBACK");
+    throw e;
+  }
+}

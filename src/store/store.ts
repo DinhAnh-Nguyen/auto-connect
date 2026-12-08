@@ -1,4 +1,5 @@
-import { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync } from "node:sqlite";
+import { openDatabase } from "./db.js";
 import type { ScoredCandidate } from "../resolve/index.js";
 
 /** Reply language of the owner who created a job. */
@@ -57,8 +58,10 @@ export interface MetEntry {
 }
 
 export interface OpenStoreOptions {
-  /** SQLite file path, or ":memory:". */
+  /** SQLite file path, or ":memory:". Ignored when `db` is given. */
   path: string;
+  /** An already-open, migrated connection to share (see openDatabase). */
+  db?: DatabaseSync;
   /** Injected clock, for tests. */
   now?: () => Date;
   /** IANA timezone defining "today" for the daily cap (the TIMEZONE env var). */
@@ -135,30 +138,6 @@ interface MetRow {
   updated_at: string;
 }
 
-const SCHEMA = `
-CREATE TABLE IF NOT EXISTS jobs (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  query TEXT NOT NULL,
-  note TEXT,
-  status TEXT NOT NULL,
-  confidence REAL,
-  linkedin_url TEXT,
-  candidates TEXT,
-  idempotency_key TEXT UNIQUE,
-  created_at TEXT NOT NULL,
-  started_at TEXT,
-  pushed_at TEXT,
-  acted_day TEXT
-);
-CREATE TABLE IF NOT EXISTS met_log (
-  linkedin_url TEXT PRIMARY KEY,
-  name TEXT,
-  job_id INTEGER NOT NULL,
-  status TEXT NOT NULL,
-  updated_at TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-`;
 
 const toJob = (r: JobRow): Job => ({
   id: r.id,
@@ -187,14 +166,8 @@ export function openStore(opts: OpenStoreOptions): Store {
   const today = (): string => dayFmt.format(now());
   const stamp = (): string => now().toISOString();
 
-  const db = new DatabaseSync(opts.path);
-  db.exec(SCHEMA);
-  const cols = db.prepare("PRAGMA table_info(jobs)").all() as { name: string }[];
-  if (!cols.some((c) => c.name === "run_after")) db.exec("ALTER TABLE jobs ADD COLUMN run_after TEXT");
-  if (!cols.some((c) => c.name === "attempts")) db.exec("ALTER TABLE jobs ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0");
-  if (!cols.some((c) => c.name === "lang")) db.exec("ALTER TABLE jobs ADD COLUMN lang TEXT NOT NULL DEFAULT 'en'");
-  if (!cols.some((c) => c.name === "searched_day")) db.exec("ALTER TABLE jobs ADD COLUMN searched_day TEXT");
-  if (!cols.some((c) => c.name === "draft_note")) db.exec("ALTER TABLE jobs ADD COLUMN draft_note TEXT");
+  // A shared connection (opts.db) lets the people store use the same file; otherwise open and migrate one.
+  const db = opts.db ?? openDatabase(opts.path);
 
   const getJob = (id: number): Job | undefined => {
     const row = db.prepare("SELECT * FROM jobs WHERE id = ?").get(id) as JobRow | undefined;
