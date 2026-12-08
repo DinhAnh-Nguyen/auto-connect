@@ -1,6 +1,6 @@
 # Handoff plan: anyone can run their own auto-connect
 
-Status: agreed in a grilling session on 2026-12-07. Input for `/mattpocock-skills:to-spec`. Covers T8 (#9) and replaces its VM part.
+Status: folded into [ADR-0015](adr/0015-laptop-only-self-hosting.md), [handoff.md](handoff.md), [agent-setup.md](agent-setup.md), the spec and the tickets. Kept as the record of the plan. Agreed in a grilling session on 2026-12-07. Input for `/mattpocock-skills:to-spec`. Covers T8 (#9) and replaces its VM part.
 
 ## Goal
 

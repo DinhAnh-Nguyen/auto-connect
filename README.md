@@ -1,5 +1,7 @@
 # auto-connect
 
+> **New here? Open Claude Code and say: "Set up auto-connect for me."** Claude does the setup and asks you only for the few things a person must do. By hand instead? Follow the [step-by-step guide](docs/handoff.md).
+
 Tell a Telegram bot who you just met, and it sends them a LinkedIn connection request for you.
 
 > **You:** connect me with Jane Doe, she's a SAIT student, we met at the hackathon
@@ -48,16 +50,19 @@ Automating LinkedIn breaks its terms of service, so the app is built to stay low
 
 ## Run it
 
-Requirements: Node 22+, Claude Code logged in with a Pro account, and the Playwright MCP server registered with a persistent browser profile that you have logged in to LinkedIn once. The steps are in [docs/spike-runbook.md](docs/spike-runbook.md).
+The fastest way: open Claude Code in an empty folder and say **"Set up auto-connect for me."** It follows [docs/agent-setup.md](docs/agent-setup.md). The same steps are in the [step-by-step guide](docs/handoff.md) for setting up by hand. `npm run setup -- --help` prints this message too.
+
+It runs on your own Windows or Mac laptop. It needs Node 22+, Git, Claude Code on a Pro or Max plan, a LinkedIn account and Telegram.
 
 ```bash
 npm install
-cp .env.example .env   # set AUTH_TOKEN, TELEGRAM_BOT_TOKEN, TELEGRAM_OWNER_CHAT_ID
-npm start              # bot plus HTTP API on :8787
+npm run setup          # one command from a fresh clone to a working bot
+npm run doctor         # re-checks everything, changes nothing
+npm run start          # also: stop, status, update, reset
 npm run check          # typecheck, lint and tests (also the pre-commit hook)
 ```
 
-There's also a small authenticated HTTP API (`POST /v1/connect`, `GET /v1/jobs/:id`, `POST /v1/resume`, `GET /healthz`), documented in [docs/spec.md](docs/spec.md).
+There's also a small authenticated HTTP API for developers (`POST /v1/connect`, `GET /v1/jobs/:id`, `POST /v1/resume`, `GET /healthz`). It answers only on the laptop itself. It is documented in [docs/spec.md](docs/spec.md).
 
 ## Engineering
 
@@ -71,6 +76,5 @@ There's also a small authenticated HTTP API (`POST /v1/connect`, `GET /v1/jobs/:
 
 The Telegram bot, the worker, the safety rails and the HTTP API work, and the bot is used for real requests. Next:
 
-- **T8:** self-host on a free VM (systemd and a Cloudflare tunnel)
-- **T9:** an iOS Shortcut for hands-free capture
+- **Self-setup (T8):** laptop-only setup with one command and a guide for non-developers ([ADR-0015](docs/adr/0015-laptop-only-self-hosting.md)). The iOS Shortcut (T9) is deferred: Telegram is the only channel for now.
 - push notifications, nightly encrypted backups and uptime checks: designed ([ADR-0006](docs/adr/0006-ntfy-push-and-confirm.md), [ADR-0009](docs/adr/0009-encrypted-nightly-backup.md), [ADR-0010](docs/adr/0010-availability-and-observability.md)), not built yet
