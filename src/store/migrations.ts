@@ -58,6 +58,18 @@ export const MIGRATIONS: Migration[] = [
       }
     },
   },
+  {
+    version: 2,
+    description: "job kinds: connect, extract, draft, sync",
+    up(db) {
+      db.exec(`
+        ALTER TABLE jobs ADD COLUMN kind TEXT NOT NULL DEFAULT 'connect';
+        ALTER TABLE jobs ADD COLUMN parent_job_id INTEGER;
+        ALTER TABLE jobs ADD COLUMN payload TEXT;
+        CREATE INDEX IF NOT EXISTS jobs_status_kind ON jobs (status, kind);
+      `);
+    },
+  },
 ];
 
 export function schemaVersion(db: DatabaseSync): number {

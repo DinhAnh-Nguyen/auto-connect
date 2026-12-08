@@ -2,7 +2,18 @@ import type { Candidate, ScoredCandidate } from "../resolve/index.js";
 import { decide, parseResolveOutput } from "../resolve/index.js";
 import type { ActOutcome, Reporter, Runner, RunnerFailure } from "../runner/types.js";
 import { canonicalOrSelf } from "../crm/url.js";
-import type { Job, JobStatus, Store } from "../store/store.js";
+import type { Job, JobKind, JobStatus, Store } from "../store/store.js";
+
+/** Background job kinds: they never count against the cap and never send a connect reply. */
+export type TaskKind = Exclude<JobKind, "connect">;
+
+/** How a background job ended. A checkpoint pauses the queue exactly as it does for Act. */
+export type TaskOutcome = { ok: true } | { ok: false; failure: RunnerFailure | "checkpoint" };
+
+export type TaskHandler = (job: Job) => Promise<TaskOutcome>;
+
+/** Connect results after which the person is worth remembering (ADR-0016). */
+const REMEMBER_AFTER: ReadonlySet<JobStatus> = new Set(["connected", "pending", "already_connected"]);
 
 /** Retry delays after a timeout or rate limit; once exhausted the job errors. */
 export const BACKOFF_MS = [15 * 60_000, 60 * 60_000, 4 * 60 * 60_000] as const;
@@ -17,6 +28,10 @@ export interface WorkerDeps {
   dailyCap: number;
   /** Max LinkedIn people searches per day, run alongside web Resolve (ADR-0012, ADR-0013). 0 or unset turns it off. */
   searchCap?: number;
+  /** Handlers for background job kinds (ADR-0016). A kind with no handler fails its job as an error. */
+  tasks?: Partial<Record<TaskKind, TaskHandler>>;
+  /** Called once a connect job ends in connected, pending or already_connected (e.g. to queue memory extraction). */
+  afterConnect?: (job: Job) => void;
   now?: () => Date;
 }
 
@@ -61,6 +76,14 @@ export function createWorker(deps: WorkerDeps): Worker {
     if (!job) return;
     await timed(id, "notify", () => reporter.notify(job));
     store.markPushed(id);
+    if (REMEMBER_AFTER.has(status)) {
+      try {
+        deps.afterConnect?.(job);
+      } catch (e) {
+        // Memory is a bonus: a failure here must never change the invite's result.
+        console.error(`job ${String(id)} afterConnect failed`, e);
+      }
+    }
   };
 
   const fail = async (id: number, failure: RunnerFailure): Promise<void> => {
@@ -178,10 +201,67 @@ export function createWorker(deps: WorkerDeps): Worker {
     return finish(id, status, patch);
   };
 
+  /** Runs one background job. Failures stay quiet (no connect-style reply), except a pause or a checkpoint. */
+  const runTask = async (job: Job, kind: TaskKind): Promise<void> => {
+    const handler = deps.tasks?.[kind];
+    store.setStatus(job.id, "running");
+    if (!handler) {
+      console.error(`job ${String(job.id)}: no handler for kind ${kind}`);
+      store.setStatus(job.id, "error");
+      return;
+    }
+    let outcome: TaskOutcome;
+    try {
+      outcome = await timed(job.id, kind, () => handler(job));
+    } catch (e) {
+      console.error(`job ${String(job.id)} ${kind} threw`, e);
+      outcome = { ok: false, failure: "error" };
+    }
+    if (outcome.ok) {
+      store.setStatus(job.id, "done");
+      return;
+    }
+    switch (outcome.failure) {
+      case "checkpoint":
+        store.pause("linkedin checkpoint");
+        await finish(job.id, "checkpoint");
+        return;
+      case "auth_expired":
+        await fail(job.id, "auth_expired");
+        return;
+      case "error":
+        store.setStatus(job.id, "error");
+        return;
+      case "timeout":
+      case "rate_limit": {
+        const wait = BACKOFF_MS[store.getJob(job.id)?.attempts ?? 0];
+        if (wait === undefined) store.setStatus(job.id, "error");
+        else store.requeue(job.id, new Date(now().getTime() + wait));
+        return;
+      }
+    }
+  };
+
+  const dispatch = (job: Job): Promise<void> => {
+    switch (job.kind) {
+      case "connect":
+        return runJob(job);
+      case "extract":
+      case "draft":
+      case "sync":
+        return runTask(job, job.kind);
+      default: {
+        // Exhaustive: adding a JobKind without a branch here is a compile error.
+        const unknownKind: never = job.kind;
+        throw new Error(`unknown job kind ${String(unknownKind)}`);
+      }
+    }
+  };
+
   const runOnce = async (): Promise<boolean> => {
     const job = store.nextJob();
     if (!job) return false;
-    await timed(job.id, `total (queued ${((now().getTime() - Date.parse(job.createdAt)) / 1000).toFixed(1)}s before start)`, () => runJob(job));
+    await timed(job.id, `total (queued ${((now().getTime() - Date.parse(job.createdAt)) / 1000).toFixed(1)}s before start)`, () => dispatch(job));
     return true;
   };
 

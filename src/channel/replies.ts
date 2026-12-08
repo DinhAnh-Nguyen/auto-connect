@@ -191,6 +191,7 @@ export function renderReply(job: Job, lang: Lang): Reply {
     case "paused":
       return plain(t.paused);
     case "error":
+    case "done":
       return plain(t.error(job.id));
   }
 }

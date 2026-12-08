@@ -17,7 +17,15 @@ export type JobStatus =
   | "checkpoint"
   | "cap_reached"
   | "paused"
-  | "error";
+  | "error"
+  /** A background job (extract, draft, sync) that finished; connect jobs never use it. */
+  | "done";
+
+/**
+ * What a job does. Every kind shares the one serial queue (one Chrome profile, paced Claude calls; ADR-0005),
+ * but only `connect` counts against the daily cap, the weekly summary and the queue ETA.
+ */
+export type JobKind = "connect" | "extract" | "draft" | "sync";
 
 export interface Job {
   id: number;
@@ -35,10 +43,18 @@ export interface Job {
   lang: Lang;
   /** Note drafted by Claude for the owner to approve (needs_note only). */
   draftNote: string | null;
+  kind: JobKind;
+  /** For background jobs: the connect job they belong to. */
+  parentJobId: number | null;
+  /** Kind-specific JSON (e.g. the reminder a draft job is for). */
+  payload: string | null;
 }
 
 export interface EnqueueInput {
   query: string;
+  kind?: JobKind;
+  parentJobId?: number;
+  payload?: string;
   lang?: Lang;
   note?: string;
   idempotencyKey?: string;
@@ -72,9 +88,9 @@ export interface OpenStoreOptions {
 export interface Store {
   enqueue(input: EnqueueInput): Job;
   getJob(id: number): Job | undefined;
-  /** Jobs created at or after the ISO timestamp, oldest first. */
+  /** Connect jobs created at or after the ISO timestamp, oldest first. */
   jobsSince(iso: string): Job[];
-  /** Most recently created job, if any. */
+  /** Most recently created connect job, if any. */
   lastJob(): Job | undefined;
   /** Oldest queued job, or undefined when empty or paused. */
   nextJob(): Job | undefined;
@@ -84,7 +100,7 @@ export interface Store {
   requeue(id: number, runAfter: Date): void;
   /** Re-queues a needs_confirmation job with a chosen linkedinUrl; the worker then skips Resolve. */
   confirm(id: number, linkedinUrl: string): void;
-  /** Queued or running jobs created before this one: how many requests are ahead of it. */
+  /** Queued or running connect jobs created before this one: how many requests are ahead of it. */
   queuedAhead(id: number): number;
   /** Jobs waiting or running, for /status. */
   queuedCount(): number;
@@ -108,6 +124,10 @@ export interface Store {
   recordSearch(id: number): void;
   findMet(linkedinUrl: string): MetEntry | undefined;
   recordMet(entry: Omit<MetEntry, "updatedAt">): void;
+  /** Small key/value settings and bookmarks (scheduler runs, current event, toggles). */
+  getMeta(key: string): string | undefined;
+  /** Sets a meta value; undefined deletes it. */
+  setMeta(key: string, value: string | undefined): void;
   isPaused(): boolean;
   pauseReason(): string | undefined;
   pause(reason: string): void;
@@ -129,6 +149,9 @@ interface JobRow {
   attempts: number;
   lang: Lang;
   draft_note: string | null;
+  kind: JobKind;
+  parent_job_id: number | null;
+  payload: string | null;
 }
 
 interface MetRow {
@@ -154,6 +177,9 @@ const toJob = (r: JobRow): Job => ({
   attempts: r.attempts,
   lang: r.lang,
   draftNote: r.draft_note ?? null,
+  kind: r.kind,
+  parentJobId: r.parent_job_id,
+  payload: r.payload,
 });
 
 export function openStore(opts: OpenStoreOptions): Store {
@@ -178,7 +204,7 @@ export function openStore(opts: OpenStoreOptions): Store {
     (db.prepare("SELECT value FROM meta WHERE key = ?").get(key) as { value: string } | undefined)?.value;
 
   return {
-    enqueue({ query, note, idempotencyKey, lang }) {
+    enqueue({ query, note, idempotencyKey, lang, kind, parentJobId, payload }) {
       if (idempotencyKey !== undefined) {
         const existing = db.prepare("SELECT * FROM jobs WHERE idempotency_key = ?").get(idempotencyKey) as
           | JobRow
@@ -186,17 +212,20 @@ export function openStore(opts: OpenStoreOptions): Store {
         if (existing) return toJob(existing);
       }
       const res = db
-        .prepare("INSERT INTO jobs (query, note, status, idempotency_key, created_at, lang) VALUES (?, ?, 'queued', ?, ?, ?)")
-        .run(query, note ?? null, idempotencyKey ?? null, stamp(), lang ?? "en");
+        .prepare(
+          `INSERT INTO jobs (query, note, status, idempotency_key, created_at, lang, kind, parent_job_id, payload)
+           VALUES (?, ?, 'queued', ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(query, note ?? null, idempotencyKey ?? null, stamp(), lang ?? "en", kind ?? "connect", parentJobId ?? null, payload ?? null);
       return getJob(Number(res.lastInsertRowid)) as Job;
     },
     getJob,
     jobsSince(iso) {
-      const rows = db.prepare("SELECT * FROM jobs WHERE created_at >= ? ORDER BY id").all(iso) as unknown as JobRow[];
+      const rows = db.prepare("SELECT * FROM jobs WHERE created_at >= ? AND kind = 'connect' ORDER BY id").all(iso) as unknown as JobRow[];
       return rows.map(toJob);
     },
     lastJob() {
-      const row = db.prepare("SELECT * FROM jobs ORDER BY id DESC LIMIT 1").get() as JobRow | undefined;
+      const row = db.prepare("SELECT * FROM jobs WHERE kind = 'connect' ORDER BY id DESC LIMIT 1").get() as JobRow | undefined;
       return row && toJob(row);
     },
     nextJob() {
@@ -244,7 +273,7 @@ export function openStore(opts: OpenStoreOptions): Store {
     },
     queuedAhead(id) {
       const row = db
-        .prepare("SELECT COUNT(*) AS n FROM jobs WHERE id < ? AND status IN ('queued', 'running')")
+        .prepare("SELECT COUNT(*) AS n FROM jobs WHERE id < ? AND status IN ('queued', 'running') AND kind = 'connect'")
         .get(id) as { n: number };
       return row.n;
     },
@@ -252,7 +281,7 @@ export function openStore(opts: OpenStoreOptions): Store {
       const since = new Date(now().getTime() - 30 * 60_000).toISOString();
       const rows = db
         .prepare(
-          "SELECT * FROM jobs WHERE status IN ('needs_note', 'needs_confirmation') AND pushed_at >= ? ORDER BY pushed_at DESC",
+          "SELECT * FROM jobs WHERE status IN ('needs_note', 'needs_confirmation') AND kind = 'connect' AND pushed_at >= ? ORDER BY pushed_at DESC",
         )
         .all(since) as unknown as JobRow[];
       return rows.map(toJob).find((j) => j.status === "needs_note" || (j.candidates ?? []).length === 0);
@@ -276,7 +305,7 @@ export function openStore(opts: OpenStoreOptions): Store {
       db.prepare("UPDATE jobs SET pushed_at = ? WHERE id = ?").run(stamp(), id);
     },
     capUsedToday() {
-      const row = db.prepare("SELECT COUNT(*) AS n FROM jobs WHERE acted_day = ?").get(today()) as { n: number };
+      const row = db.prepare("SELECT COUNT(*) AS n FROM jobs WHERE acted_day = ? AND kind = 'connect'").get(today()) as { n: number };
       return row.n;
     },
     searchesToday() {
@@ -298,6 +327,11 @@ export function openStore(opts: OpenStoreOptions): Store {
          ON CONFLICT(linkedin_url) DO UPDATE SET name = excluded.name, job_id = excluded.job_id,
            status = excluded.status, updated_at = excluded.updated_at`,
       ).run(canonicalOrSelf(linkedinUrl), name, jobId, status, stamp());
+    },
+    getMeta,
+    setMeta(key, value) {
+      if (value === undefined) db.prepare("DELETE FROM meta WHERE key = ?").run(key);
+      else db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)").run(key, value);
     },
     isPaused: () => getMeta("paused") !== undefined,
     pauseReason: () => getMeta("paused"),

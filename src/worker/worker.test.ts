@@ -305,3 +305,95 @@ describe("note question", () => {
     expect(store.getJob(job.id)?.status).toBe("connected");
   });
 });
+
+describe("job kinds", () => {
+  it("runs a background job through its handler and marks it done without a connect reply", async () => {
+    let now = new Date("2026-03-10T15:00:00Z");
+    const store = openStore({ path: ":memory:", now: () => now });
+    const seen: number[] = [];
+    const notified: Job[] = [];
+    const worker = createWorker({
+      store,
+      runner: { resolve: () => Promise.reject(new Error("no")), searchLinkedIn: () => Promise.reject(new Error("no")), draftNote: () => Promise.reject(new Error("no")), act: () => Promise.reject(new Error("no")) },
+      reporter: { notify: (j) => { notified.push(j); return Promise.resolve(); } },
+      delay: () => Promise.resolve(),
+      threshold: 0.85,
+      dailyCap: 5,
+      tasks: { extract: (j) => { seen.push(j.id); return Promise.resolve({ ok: true }); } },
+      now: () => now,
+    });
+    const j = store.enqueue({ query: "x", kind: "extract", parentJobId: 99 });
+    await worker.runUntilIdle();
+    expect(seen).toEqual([j.id]);
+    expect(store.getJob(j.id)).toMatchObject({ status: "done", kind: "extract", parentJobId: 99 });
+    expect(notified).toEqual([]);
+    now = new Date("2026-03-10T16:00:00Z");
+  });
+
+  it("errors a kind with no handler, and backs off a rate-limited task", async () => {
+    let now = new Date("2026-03-10T15:00:00Z");
+    const store = openStore({ path: ":memory:", now: () => now });
+    const worker = createWorker({
+      store,
+      runner: { resolve: () => Promise.reject(new Error("no")), searchLinkedIn: () => Promise.reject(new Error("no")), draftNote: () => Promise.reject(new Error("no")), act: () => Promise.reject(new Error("no")) },
+      reporter: { notify: () => Promise.resolve() },
+      delay: () => Promise.resolve(),
+      threshold: 0.85,
+      dailyCap: 5,
+      tasks: { draft: () => Promise.resolve({ ok: false, failure: "rate_limit" }) },
+      now: () => now,
+    });
+    const orphan = store.enqueue({ query: "x", kind: "sync" });
+    const draft = store.enqueue({ query: "x", kind: "draft" });
+    await worker.runUntilIdle();
+    expect(store.getJob(orphan.id)?.status).toBe("error");
+    expect(store.getJob(draft.id)).toMatchObject({ status: "queued", attempts: 1 });
+    now = new Date("2026-03-10T15:16:00Z");
+    expect(store.nextJob()?.id).toBe(draft.id);
+  });
+
+  it("pauses the queue when a background job hits a checkpoint", async () => {
+    const store = openStore({ path: ":memory:" });
+    const worker = createWorker({
+      store,
+      runner: { resolve: () => Promise.reject(new Error("no")), searchLinkedIn: () => Promise.reject(new Error("no")), draftNote: () => Promise.reject(new Error("no")), act: () => Promise.reject(new Error("no")) },
+      reporter: { notify: () => Promise.resolve() },
+      delay: () => Promise.resolve(),
+      threshold: 0.85,
+      dailyCap: 5,
+      tasks: { sync: () => Promise.resolve({ ok: false, failure: "checkpoint" }) },
+    });
+    const j = store.enqueue({ query: "x", kind: "sync" });
+    await worker.runUntilIdle();
+    expect(store.getJob(j.id)?.status).toBe("checkpoint");
+    expect(store.isPaused()).toBe(true);
+  });
+
+  it("calls afterConnect for a connect that sent an invite, not for one that needs confirmation", async () => {
+    const { store } = setup();
+    const after: number[] = [];
+    const w = createWorker({
+      store,
+      runner: { resolve: () => Promise.resolve({ ok: true, value: after.length === 0 ? strong : weak }), searchLinkedIn: () => Promise.reject(new Error("no")), draftNote: () => Promise.reject(new Error("no")), act: () => Promise.resolve({ ok: true, value: "connected" }) },
+      reporter: { notify: () => Promise.resolve() },
+      delay: () => Promise.resolve(),
+      threshold: 0.85,
+      dailyCap: 5,
+      afterConnect: (j) => after.push(j.id),
+    });
+    const a = store.enqueue({ query: "Ada", note: "" });
+    const b = store.enqueue({ query: "Bob", note: "" });
+    await w.runUntilIdle();
+    expect(after).toEqual([a.id]);
+    expect(store.getJob(b.id)?.status).toBe("needs_confirmation");
+  });
+});
+
+describe("cap counts only connect jobs", () => {
+  it("ignores background jobs that end in a cap-like status", () => {
+    const store = openStore({ path: ":memory:" });
+    const x = store.enqueue({ query: "x", kind: "extract" });
+    store.setStatus(x.id, "connected");
+    expect(store.capUsedToday()).toBe(0);
+  });
+});

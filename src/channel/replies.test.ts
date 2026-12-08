@@ -6,6 +6,9 @@ import { renderReply } from "./replies.js";
 const job = (status: JobStatus, extra: Partial<Job> = {}): Job => ({
   id: 7,
   draftNote: null,
+  kind: "connect",
+  parentJobId: null,
+  payload: null,
   query: "Jane Doe, PM at Shopify",
   note: null,
   status,
