@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import { fold } from "../crm/text.js";
+import { canonicalOrSelf } from "../crm/url.js";
 
 /**
  * One schema change. `up` runs inside a transaction together with the `PRAGMA user_version` bump,
@@ -152,8 +153,9 @@ export const MIGRATIONS: Migration[] = [
       for (const r of rows) {
         const state = r.status === "already_connected" ? "connected" : "invited";
         const name = r.name ?? "";
+        // met_log stored URLs as Resolve returned them; dedupe now looks up the canonical form.
         insert.run(
-          r.linkedin_url,
+          canonicalOrSelf(r.linkedin_url),
           name,
           fold(name),
           state,

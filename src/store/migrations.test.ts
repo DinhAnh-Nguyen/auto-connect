@@ -35,6 +35,14 @@ describe("migrate", () => {
     expect(store.getJob(1)).toMatchObject({ query: "Ada at Acme", status: "connected", attempts: 0, lang: "en" });
   });
 
+  it("canonicalises met_log URLs as it copies them, so old invites still dedupe", () => {
+    const db = oldDatabase();
+    db.exec("INSERT INTO met_log VALUES ('http://ca.linkedin.com/in/Bob-Smith?trk=x', 'Bob', 1, 'pending', '2026-03-10T15:02:00.000Z')");
+    migrate(db);
+    const store = openStore({ path: ":memory:", db });
+    expect(store.findMet("https://www.linkedin.com/in/bob-smith/")?.status).toBe("pending");
+  });
+
   it("is a no-op the second time", () => {
     const db = new DatabaseSync(":memory:");
     migrate(db);
