@@ -13,3 +13,6 @@ coverage/
 # Playwright page snapshots claude -p may write to the repo root (real profiles)
 /snap*.yml
 *.pid
+# LinkedIn data exports: personal data about other people (ADR-0016). Never commit them.
+/Connections*.csv
+/*.csv

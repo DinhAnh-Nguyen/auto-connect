@@ -79,8 +79,8 @@ const USAGE: Record<Lang, string> = {
 };
 
 const HELP: Record<Lang, string> = {
-  en: "Send me a request and I'll connect you on LinkedIn. Examples:\n- Connect me with Jane Doe, a SAIT student I met at a hackathon\n- Add https://www.linkedin.com/in/jane-doe\n\nCommands: /status shows the queue, /resume restarts it after a pause.",
-  fr: "Envoyez-moi une demande et je vous connecte sur LinkedIn. Exemples :\n- Connecte-moi avec Jane Doe, étudiante au SAIT rencontrée à un hackathon\n- Ajoute https://www.linkedin.com/in/jane-doe\n\nCommandes : /status montre la file, /resume la relance après une pause.",
+  en: "Send me a request and I'll connect you on LinkedIn. Examples:\n- Connect me with Jane Doe, a SAIT student I met at a hackathon\n- Add https://www.linkedin.com/in/jane-doe\n\nI also remember who you met:\n- /who Raj (or ask \"what did I talk about with Raj?\")\n- /note Jane Doe: loves Rust\n- /met Toronto JS, and /event Toronto JS while you're there\n- /followups lists what you promised; /followups off|on\n- Send LinkedIn's Connections.csv as a file to import your network.\n\nCommands: /status shows the queue, /resume restarts it after a pause.",
+  fr: "Envoyez-moi une demande et je vous connecte sur LinkedIn. Exemples :\n- Connecte-moi avec Jane Doe, étudiante au SAIT rencontrée à un hackathon\n- Ajoute https://www.linkedin.com/in/jane-doe\n\nJe retiens aussi qui vous avez rencontré :\n- /qui Raj (ou demandez « qu'est-ce que j'ai dit à Raj ? »)\n- /note Jane Doe : aime Rust\n- /met Toronto JS, et /event Toronto JS pendant l'événement\n- /suivis liste vos promesses ; /suivis off|on\n- Envoyez le Connections.csv de LinkedIn comme fichier pour importer votre réseau.\n\nCommandes : /status montre la file, /resume la relance après une pause.",
 };
 
 const NOT_PAUSED: Record<Lang, string> = { en: "The queue wasn't paused.", fr: "La file n'était pas en pause." };

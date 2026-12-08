@@ -41,3 +41,10 @@ _Fill in while running `spike-runbook.md`. Facts only; mark guesses as guesses._
 
 ## Decisions → ADRs
 - None new. Using `--executable-path` with bundled Chromium is a setup detail (recorded above), not an ADR.
+
+## C12 spike: Sent invitations page (to do by hand, in the bot's browser profile)
+- Page URL today (the code assumes `https://www.linkedin.com/mynetwork/invitation-manager/sent/`):
+- How many invites the first page shows without scrolling:
+- Whether an invite the other person ignored stays on the list (if it disappears, "missing" means "accepted or ignored"):
+
+Until this is filled in, keep SYNC_CAP=0.

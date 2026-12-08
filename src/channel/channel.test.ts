@@ -381,3 +381,15 @@ describe("intent router (C6)", () => {
     expect(store.getJob(1)).toBeUndefined();
   });
 });
+
+describe("help lists the CRM commands (C13)", () => {
+  it("in English and French", async () => {
+    const { sent, channel } = setup();
+    await channel.handleMessage(msg("/help"));
+    expect(sent.at(-1)?.text).toContain("/who Raj");
+    expect(sent.at(-1)?.text).toContain("/followups off|on");
+    await channel.handleMessage(msg("/aide", "42", "2"));
+    expect(sent.at(-1)?.text).toContain("/qui Raj");
+    expect(sent.at(-1)?.text).toContain("Connections.csv");
+  });
+});

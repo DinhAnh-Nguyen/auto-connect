@@ -21,3 +21,18 @@
 - **Idempotency key:** a UUID the Shortcut sends with each POST so a retry never creates a second job.
 - **Canary:** the daily no-Claude, no-click check that the LinkedIn session is still logged in.
 - **Backoff:** delayed retries (15 min / 1 h / 4 h) when Claude is rate-limited or times out.
+- **Person:** a contact in the `people` table (name, optional company, title, canonical LinkedIn URL, source and connection state). Replaces the met log as the dedupe source.
+- **Event:** a meetup, conference or other gathering with a name and local date (`held_on`). Events with the same name within ±3 days count as one.
+- **Encounter:** one time the owner met a **person** on a local date (`met_on`), optionally tied to an **event** and an extract job.
+- **Note:** a short memory attached to a **person** (and optionally an **encounter**), indexed by FTS5 for recall. Three kinds: `talk` (a topic discussed), `promise` (something the owner offered to do) and `fact` (a manual note saved with `/note`).
+- **Promise:** a `promise` **note** extracted from a request (e.g. "send her my repo"). Each promise creates one **reminder**.
+- **Reminder:** a follow-up item tied to a **promise** (`open`, `done` or `dismissed`), due on a local date (`due_on`).
+- **Digest:** the single daily message at 09:00 local listing all due **reminders**, grouped by **event**.
+- **Intent router:** the regex-only classifier that labels a free-text message `connect`, `recall`, `note` or `unknown` before anything is queued, so non-connect messages never spend LinkedIn budget.
+- **Extraction:** the background `extract` job queued after a connect reaches `connected`, `pending` or `already_connected`; one no-tools `claude -p` call pulls out the event, topics and promises as zod-validated JSON.
+- **Sync:** the optional daily `sync` job (at most one read-only view of LinkedIn's Sent invitations page when `SYNC_CAP=1`) that detects accepted invites without visiting profiles.
+- **Watermark:** the oldest `invited_at` timestamp among pending invites currently visible on the Sent invitations page. Only pending invites sent after the watermark become `connected` when missing.
+- **Stale invite:** an invite still `invited` after 21 days, marked `stale` by a daily local chore so the owner can withdraw it by hand.
+- **Current event:** an event name set with `/event <name>` for 12 hours in `meta`, used when **extraction** finds no event in a message.
+- **Chore:** a recurring task in the SQLite-backed scheduler (`last_run:<name>` in `meta`) that runs at most once per scheduled local day past its configured hour.
+- **Quiet hours:** the local window from `QUIET_START` to `QUIET_END` (defaults 21 to 8) during which proactive chores wait before messaging the owner.
