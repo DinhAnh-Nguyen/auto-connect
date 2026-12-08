@@ -1,6 +1,8 @@
 import type { DatabaseSync } from "node:sqlite";
+import { nextState, type ConnectionState, type StateSignal } from "../crm/state.js";
+import { fold } from "../crm/text.js";
 import { canonicalOrSelf } from "../crm/url.js";
-import { openDatabase } from "./db.js";
+import { inTransaction, openDatabase } from "./db.js";
 import type { ScoredCandidate } from "../resolve/index.js";
 
 /** Reply language of the owner who created a job. */
@@ -154,12 +156,30 @@ interface JobRow {
   payload: string | null;
 }
 
-interface MetRow {
+interface PersonMetRow {
   linkedin_url: string;
-  name: string | null;
-  job_id: number;
-  status: JobStatus;
+  name: string;
+  connection_state: ConnectionState;
+  last_job_id: number | null;
+  last_job_status: JobStatus | null;
   updated_at: string;
+}
+
+/**
+ * The status dedupe reports for a known person. A bot invite keeps its own wording ("connected" = invite sent);
+ * an imported or accepted connection reads as already_connected. Withdrawn means "fine to invite again".
+ */
+function metStatus(state: ConnectionState, last: JobStatus | null): JobStatus | undefined {
+  switch (state) {
+    case "connected":
+      return last === "connected" ? "connected" : "already_connected";
+    case "invited":
+    case "stale":
+      return last ?? "pending";
+    case "none":
+    case "withdrawn":
+      return undefined;
+  }
 }
 
 
@@ -316,17 +336,40 @@ export function openStore(opts: OpenStoreOptions): Store {
       db.prepare("UPDATE jobs SET searched_day = ? WHERE id = ?").run(today(), id);
     },
     findMet(linkedinUrl) {
-      const r = db.prepare("SELECT * FROM met_log WHERE linkedin_url = ?").get(canonicalOrSelf(linkedinUrl)) as MetRow | undefined;
-      return (
-        r && { linkedinUrl: r.linkedin_url, name: r.name, jobId: r.job_id, status: r.status, updatedAt: r.updated_at }
-      );
+      // Dedupe now reads people (ADR-0016), so connections imported from LinkedIn count too.
+      const r = db
+        .prepare("SELECT linkedin_url, name, connection_state, last_job_id, last_job_status, updated_at FROM people WHERE linkedin_url = ?")
+        .get(canonicalOrSelf(linkedinUrl)) as PersonMetRow | undefined;
+      if (!r) return undefined;
+      const status = metStatus(r.connection_state, r.last_job_status);
+      return status && { linkedinUrl: r.linkedin_url, name: r.name || null, jobId: r.last_job_id ?? 0, status, updatedAt: r.updated_at };
     },
     recordMet({ linkedinUrl, name, jobId, status }) {
-      db.prepare(
-        `INSERT INTO met_log (linkedin_url, name, job_id, status, updated_at) VALUES (?, ?, ?, ?, ?)
-         ON CONFLICT(linkedin_url) DO UPDATE SET name = excluded.name, job_id = excluded.job_id,
-           status = excluded.status, updated_at = excluded.updated_at`,
-      ).run(canonicalOrSelf(linkedinUrl), name, jobId, status, stamp());
+      const url = canonicalOrSelf(linkedinUrl);
+      const signal: StateSignal | undefined =
+        status === "connected" || status === "pending" ? "invite_sent" : status === "already_connected" ? "seen_connected" : undefined;
+      if (!signal) return;
+      inTransaction(db, () => {
+        const existing = db.prepare("SELECT id, connection_state, name FROM people WHERE linkedin_url = ?").get(url) as
+          | { id: number; connection_state: ConnectionState; name: string }
+          | undefined;
+        const at = stamp();
+        const next = nextState(existing?.connection_state ?? "none", signal).state;
+        if (existing) {
+          db.prepare(
+            `UPDATE people SET connection_state = ?, last_job_id = ?, last_job_status = ?, updated_at = ?,
+               name = CASE WHEN ? <> '' THEN ? ELSE name END, name_folded = CASE WHEN ? <> '' THEN ? ELSE name_folded END,
+               invited_at = CASE WHEN ? = 'invited' AND invited_at IS NULL THEN ? ELSE invited_at END,
+               connected_at = CASE WHEN ? = 'connected' AND connected_at IS NULL THEN ? ELSE connected_at END
+             WHERE id = ?`,
+          ).run(next, jobId, status, at, name ?? "", name ?? "", name ?? "", fold(name ?? ""), next, at, next, at, existing.id);
+        } else {
+          db.prepare(
+            `INSERT INTO people (linkedin_url, name, name_folded, source, connection_state, last_job_id, last_job_status,
+               invited_at, connected_at, created_at, updated_at) VALUES (?, ?, ?, 'bot', ?, ?, ?, ?, ?, ?, ?)`,
+          ).run(url, name ?? "", fold(name ?? ""), next, jobId, status, next === "invited" ? at : null, next === "connected" ? at : null, at, at);
+        }
+      });
     },
     getMeta,
     setMeta(key, value) {

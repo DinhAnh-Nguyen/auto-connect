@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import { fold } from "../crm/text.js";
 
 /**
  * One schema change. `up` runs inside a transaction together with the `PRAGMA user_version` bump,
@@ -68,6 +69,102 @@ export const MIGRATIONS: Migration[] = [
         ALTER TABLE jobs ADD COLUMN payload TEXT;
         CREATE INDEX IF NOT EXISTS jobs_status_kind ON jobs (status, kind);
       `);
+    },
+  },
+  {
+    version: 3,
+    description: "people, events, encounters, notes (+ full-text search); met_log copied into people",
+    up(db) {
+      db.exec(`
+        CREATE TABLE people (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          linkedin_url TEXT UNIQUE,
+          name TEXT NOT NULL,
+          name_folded TEXT NOT NULL,
+          company TEXT,
+          title TEXT,
+          source TEXT NOT NULL CHECK (source IN ('bot', 'import', 'manual')),
+          connection_state TEXT NOT NULL DEFAULT 'none',
+          last_job_id INTEGER,
+          last_job_status TEXT,
+          invited_at TEXT,
+          connected_at TEXT,
+          state_checked_at TEXT,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        CREATE INDEX people_name ON people (name_folded);
+        CREATE TABLE events (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          name TEXT NOT NULL,
+          name_folded TEXT NOT NULL,
+          held_on TEXT NOT NULL,
+          place TEXT,
+          created_at TEXT NOT NULL
+        );
+        CREATE INDEX events_name ON events (name_folded, held_on);
+        CREATE TABLE encounters (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          person_id INTEGER NOT NULL REFERENCES people (id) ON DELETE CASCADE,
+          event_id INTEGER REFERENCES events (id),
+          met_on TEXT NOT NULL,
+          job_id INTEGER,
+          created_at TEXT NOT NULL
+        );
+        CREATE INDEX encounters_person ON encounters (person_id);
+        CREATE TABLE notes (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          person_id INTEGER NOT NULL REFERENCES people (id) ON DELETE CASCADE,
+          encounter_id INTEGER REFERENCES encounters (id) ON DELETE SET NULL,
+          kind TEXT NOT NULL CHECK (kind IN ('talk', 'promise', 'fact')),
+          body TEXT NOT NULL,
+          job_id INTEGER,
+          created_at TEXT NOT NULL
+        );
+        CREATE INDEX notes_person ON notes (person_id);
+        -- External-content FTS5: the text lives once, in notes; the index is kept in step by triggers.
+        CREATE VIRTUAL TABLE notes_fts USING fts5 (body, content = 'notes', content_rowid = 'id', tokenize = 'unicode61 remove_diacritics 2');
+        CREATE TRIGGER notes_ai AFTER INSERT ON notes BEGIN
+          INSERT INTO notes_fts (rowid, body) VALUES (new.id, new.body);
+        END;
+        -- Deleting from an external-content index means inserting a 'delete' command with the old text.
+        CREATE TRIGGER notes_ad AFTER DELETE ON notes BEGIN
+          INSERT INTO notes_fts (notes_fts, rowid, body) VALUES ('delete', old.id, old.body);
+        END;
+        CREATE TRIGGER notes_au AFTER UPDATE ON notes BEGIN
+          INSERT INTO notes_fts (notes_fts, rowid, body) VALUES ('delete', old.id, old.body);
+          INSERT INTO notes_fts (rowid, body) VALUES (new.id, new.body);
+        END;
+      `);
+      // Old met_log rows become people. The job status they record maps onto the connection state.
+      const rows = db.prepare("SELECT linkedin_url, name, job_id, status, updated_at FROM met_log").all() as {
+        linkedin_url: string;
+        name: string | null;
+        job_id: number;
+        status: string;
+        updated_at: string;
+      }[];
+      const insert = db.prepare(
+        `INSERT OR IGNORE INTO people (linkedin_url, name, name_folded, source, connection_state, last_job_id, last_job_status,
+           invited_at, connected_at, created_at, updated_at)
+         VALUES (?, ?, ?, 'bot', ?, ?, ?, ?, ?, ?, ?)`,
+      );
+      for (const r of rows) {
+        const state = r.status === "already_connected" ? "connected" : "invited";
+        const name = r.name ?? "";
+        insert.run(
+          r.linkedin_url,
+          name,
+          fold(name),
+          state,
+          r.job_id,
+          r.status,
+          state === "invited" ? r.updated_at : null,
+          state === "connected" ? r.updated_at : null,
+          r.updated_at,
+          r.updated_at,
+        );
+      }
     },
   },
 ];
