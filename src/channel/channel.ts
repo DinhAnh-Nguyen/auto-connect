@@ -1,4 +1,5 @@
 import type { NoticeKind } from "../runner/types.js";
+import { canonicalOrSelf } from "../crm/url.js";
 import { enqueueConnect } from "../jobs/enqueue.js";
 import type { Job, Store } from "../store/store.js";
 import { ackReply, draftReply, followUpReply, parseCandidates, renderNotice, renderReply } from "./replies.js";
@@ -108,7 +109,6 @@ export function createChannel(opts: ChannelOptions): Channel {
         return;
       }
       const link = PROFILE_URL.exec(query)?.[0];
-      const toHttps = (u: string): string => u.replace(/^http:/, "https:").replace(/\/?$/, "/");
 
       // The bot asked a follow-up question in the last 30 min: this message answers it.
       const open = store.openQuestion();
@@ -119,7 +119,7 @@ export function createChannel(opts: ChannelOptions): Channel {
           // A typed note is never sent straight away: it is shown back for a Send this tap (ADR-0014).
           await proposeNote(open, query);
         } else if (link) {
-          store.confirm(open.id, toHttps(link));
+          store.confirm(open.id, canonicalOrSelf(link));
           await sender.send(ackReply(open, open.lang, store.queuedAhead(open.id), true));
         } else {
           store.amendQuery(open.id, query);
@@ -140,7 +140,7 @@ export function createChannel(opts: ChannelOptions): Channel {
       // A pasted profile link needs no search: queue it as already confirmed (dedupe, cap, delay still apply).
       if (link && res.job.status === "queued" && res.job.linkedinUrl === null) {
         store.setStatus(res.job.id, "needs_confirmation");
-        store.confirm(res.job.id, toHttps(link));
+        store.confirm(res.job.id, canonicalOrSelf(link));
       }
       // A redelivered message returns the existing job: report its real state instead of a fresh ack.
       const job = store.getJob(res.job.id) ?? res.job;

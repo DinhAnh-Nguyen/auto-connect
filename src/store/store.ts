@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import { canonicalOrSelf } from "../crm/url.js";
 import { openDatabase } from "./db.js";
 import type { ScoredCandidate } from "../resolve/index.js";
 
@@ -286,7 +287,7 @@ export function openStore(opts: OpenStoreOptions): Store {
       db.prepare("UPDATE jobs SET searched_day = ? WHERE id = ?").run(today(), id);
     },
     findMet(linkedinUrl) {
-      const r = db.prepare("SELECT * FROM met_log WHERE linkedin_url = ?").get(linkedinUrl) as MetRow | undefined;
+      const r = db.prepare("SELECT * FROM met_log WHERE linkedin_url = ?").get(canonicalOrSelf(linkedinUrl)) as MetRow | undefined;
       return (
         r && { linkedinUrl: r.linkedin_url, name: r.name, jobId: r.job_id, status: r.status, updatedAt: r.updated_at }
       );
@@ -296,7 +297,7 @@ export function openStore(opts: OpenStoreOptions): Store {
         `INSERT INTO met_log (linkedin_url, name, job_id, status, updated_at) VALUES (?, ?, ?, ?, ?)
          ON CONFLICT(linkedin_url) DO UPDATE SET name = excluded.name, job_id = excluded.job_id,
            status = excluded.status, updated_at = excluded.updated_at`,
-      ).run(linkedinUrl, name, jobId, status, stamp());
+      ).run(canonicalOrSelf(linkedinUrl), name, jobId, status, stamp());
     },
     isPaused: () => getMeta("paused") !== undefined,
     pauseReason: () => getMeta("paused"),

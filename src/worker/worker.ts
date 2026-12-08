@@ -1,6 +1,7 @@
 import type { Candidate, ScoredCandidate } from "../resolve/index.js";
 import { decide, parseResolveOutput } from "../resolve/index.js";
 import type { ActOutcome, Reporter, Runner, RunnerFailure } from "../runner/types.js";
+import { canonicalOrSelf } from "../crm/url.js";
 import type { Job, JobStatus, Store } from "../store/store.js";
 
 /** Retry delays after a timeout or rate limit; once exhausted the job errors. */
@@ -134,8 +135,9 @@ export function createWorker(deps: WorkerDeps): Worker {
         if (!found?.length) return finish(id, "error");
       }
     }
-    const seen = new Set((found ?? []).map((c) => c.linkedinUrl));
-    const decision = decide([...(found ?? []), ...web.filter((c) => !seen.has(c.linkedinUrl))], threshold);
+    // Compare canonical forms, so "linkedin.com/in/Ada" from the web and ".../in/ada/" from the search are one person.
+    const seen = new Set((found ?? []).map((c) => canonicalOrSelf(c.linkedinUrl)));
+    const decision = decide([...(found ?? []), ...web.filter((c) => !seen.has(canonicalOrSelf(c.linkedinUrl)))], threshold);
 
     // No match is an answer, not a failure: report it as needs_confirmation with no candidates.
     if (decision.status === "error") return finish(id, "needs_confirmation", { candidates: [] });
