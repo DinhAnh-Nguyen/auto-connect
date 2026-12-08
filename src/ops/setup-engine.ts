@@ -10,7 +10,8 @@ import {
   type LoginState,
   type StepResult,
 } from "./engine.js";
-import { registerAutostart, startBot, type ServiceDeps } from "./service.js";
+import { DEFAULT_DAILY_CAP, DEFAULT_SEARCH_CAP } from "../config.js";
+import { inRepo, registerAutostart, startBot, type ServiceDeps } from "./service.js";
 
 /** Deps for setup: the doctor deps plus a file system, prompts, a clock sleeper and the LinkedIn login window. */
 export interface SetupDeps extends ServiceDeps {
@@ -22,7 +23,7 @@ export interface SetupDeps extends ServiceDeps {
    * Opens a visible browser with the bot's profile and waits until the LinkedIn feed loads or the timeout passes.
    * Never searches, opens a profile or clicks.
    */
-  linkedinLogin(timeoutMs: number): Promise<LoginState>;
+  linkedinLogin(timeoutMs: number): Promise<LoginState | "no_chrome">;
 }
 
 export interface SetupOptions {
@@ -40,7 +41,7 @@ export const SETUP_HELP = `Set up auto-connect on this computer. Agents: the own
 Usage: npm run setup -- [options]
   --telegram-token <token>  Bot token from @BotFather (otherwise setup asks for it)
   --yes                     Do not ask questions; stop with NEED_HUMAN where a person is needed
-  --autostart yes|no        Start the bot at login and now (default yes)
+  --autostart yes|no        Start the bot at login and now (default yes; asked when you run setup by hand)
   --help                    Show this text
 
 Output is one line per step: OK <step>, NEED_HUMAN <step>: <instruction>, FAIL <step>: <fix>.
@@ -64,7 +65,6 @@ export function parseSetupArgs(argv: string[]): SetupOptions {
 const TELEGRAM_WAIT_MS = 5 * 60_000;
 const LOGIN_WAIT_MS = 5 * 60_000;
 const POLL_EVERY_MS = 2_000;
-const ENV_PATH = ".env";
 const PLACEHOLDER = /^change-me/;
 
 function parseEnv(content: string): Record<string, string> {
@@ -130,8 +130,9 @@ export async function runSetup(deps: SetupDeps, opts: SetupOptions): Promise<Ste
     results.push(step);
   }
 
-  const existing = await deps.fs.read(ENV_PATH);
-  let envText = existing ?? (await deps.fs.read(".env.example")) ?? "";
+  const envPath = inRepo(deps, ".env");
+  const existing = await deps.fs.read(envPath);
+  let envText = existing ?? (await deps.fs.read(inRepo(deps, ".env.example"))) ?? "";
   const saved = parseEnv(envText);
 
   // Telegram token.
@@ -156,9 +157,9 @@ export async function runSetup(deps: SetupDeps, opts: SetupOptions): Promise<Ste
   const auth = parseEnv(envText).AUTH_TOKEN;
   if (!auth || PLACEHOLDER.test(auth)) envText = setVar(envText, "AUTH_TOKEN", deps.randomToken());
   const have = parseEnv(envText);
-  if (!have.DAILY_CAP) envText = setVar(envText, "DAILY_CAP", "5");
-  if (!have.SEARCH_CAP) envText = setVar(envText, "SEARCH_CAP", "15");
-  if (envText !== existing) await deps.fs.write(ENV_PATH, envText);
+  if (!have.DAILY_CAP) envText = setVar(envText, "DAILY_CAP", String(DEFAULT_DAILY_CAP));
+  if (!have.SEARCH_CAP) envText = setVar(envText, "SEARCH_CAP", String(DEFAULT_SEARCH_CAP));
+  if (envText !== existing) await deps.fs.write(envPath, envText);
 
   // Owner chat id.
   let chatId = parseEnv(envText).TELEGRAM_OWNER_CHAT_ID || deps.env.TELEGRAM_OWNER_CHAT_ID;
@@ -170,7 +171,7 @@ export async function runSetup(deps: SetupDeps, opts: SetupOptions): Promise<Ste
     }
     chatId = String(found);
     envText = setVar(envText, "TELEGRAM_OWNER_CHAT_ID", chatId);
-    await deps.fs.write(ENV_PATH, envText);
+    await deps.fs.write(envPath, envText);
   }
   results.push(ok("telegram-message"));
 
@@ -184,7 +185,11 @@ export async function runSetup(deps: SetupDeps, opts: SetupOptions): Promise<Ste
         "A browser window is opening: log in to LinkedIn there and finish any 2FA, verification code or 'unusual login' check until your feed shows. Waiting up to 5 minutes.",
       ),
     );
-    if ((await deps.linkedinLogin(LOGIN_WAIT_MS)) !== "logged_in") {
+    const login = await deps.linkedinLogin(LOGIN_WAIT_MS);
+    if (login === "no_chrome") {
+      return stop(fail("linkedin-login", "Google Chrome is needed for the LinkedIn window. Install Google Chrome from https://www.google.com/chrome and run setup again."));
+    }
+    if (login !== "logged_in") {
       return stop(needHuman("linkedin-login", "LinkedIn did not reach your feed in time. Finish the login or verification in the window (do not click anything else), then run setup again."));
     }
     results.push(ok("linkedin-login"));
@@ -192,7 +197,12 @@ export async function runSetup(deps: SetupDeps, opts: SetupOptions): Promise<Ste
 
   // Auto-start at login (default yes), then start the bot now so the final doctor pass can check healthz.
   // With --autostart no setup leaves the bot stopped, so healthz is left out of the final pass.
-  const autostart = opts.autostart !== "no";
+  let wantAutostart = opts.autostart;
+  if (wantAutostart === undefined && !opts.yes) {
+    const answer = (await deps.ask("Start auto-connect automatically when you log in? (Y/n) ")).trim().toLowerCase();
+    wantAutostart = answer === "n" || answer === "no" ? "no" : "yes";
+  }
+  const autostart = wantAutostart !== "no";
   if (autostart) {
     for (const step of [await registerAutostart(deps), await startBot(deps)]) {
       if (step.status !== "OK") return stop(step);

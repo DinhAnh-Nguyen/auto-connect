@@ -23,11 +23,16 @@ export const PID_FILE = "auto-connect.pid";
 const HEALTH_WAIT_MS = 30_000;
 const POLL_MS = 1_000;
 
+/** On Windows npm and npx are .cmd shims, which Node 22 refuses to run without a shell (EINVAL). Only those get one: other args may hold spaces. */
+export function needsShell(cmd: string, os: string = process.platform): boolean {
+  return os === "win32" && /^(npm|npx)(\.cmd)?$/i.test(cmd);
+}
+
 const isWin = (d: ServiceDeps): boolean => d.platform === "win32";
 const isMac = (d: ServiceDeps): boolean => d.platform === "darwin";
 const npmBin = (d: ServiceDeps): string => (isWin(d) ? "npm.cmd" : "npm");
 const sep = (d: ServiceDeps): string => (isWin(d) ? "\\" : "/");
-const inRepo = (d: ServiceDeps, name: string): string => `${d.repoDir}${sep(d)}${name}`;
+export const inRepo = (d: ServiceDeps, name: string): string => `${d.repoDir}${sep(d)}${name}`;
 export const plistPath = (d: ServiceDeps): string => `${d.homeDir}/Library/LaunchAgents/${LAUNCHD_LABEL}.plist`;
 
 async function tryRun(d: ServiceDeps, cmd: string, args: string[]): Promise<number> {
@@ -137,18 +142,18 @@ export async function runStop(d: ServiceDeps): Promise<StepResult[]> {
   return [await stopBot(d)];
 }
 
-/** git pull, npm ci, then restart. Stops at the first failure and leaves the bot as it was. */
+/** git pull, stop, npm ci, then start. Stops at the first failure (after a failed pull the bot keeps running). */
 export async function runUpdate(d: ServiceDeps): Promise<StepResult[]> {
   const out: StepResult[] = [];
-  const steps: [string, string, string[], string][] = [
-    ["git-pull", "git", ["pull", "--ff-only"], "Git could not update the code. Check your internet connection and that you have no local edits, then run update again."],
-    ["npm-ci", npmBin(d), ["ci"], "Installing dependencies failed. Check your internet connection, then run update again."],
-  ];
-  for (const [step, cmd, args, fix] of steps) {
-    if ((await tryRun(d, cmd, args)) !== 0) return [...out, fail(step, fix)];
-    out.push(ok(step));
+  if ((await tryRun(d, "git", ["pull", "--ff-only"])) !== 0) {
+    return [fail("git-pull", "Git could not update the code. Check your internet connection and that you have no local edits, then run update again.")];
   }
+  out.push(ok("git-pull"));
+  // Stop first: on Windows a running bot locks files in node_modules and npm ci cannot replace them.
   const stopped = await stopBot(d);
   if (stopped.status !== "OK") return [...out, stopped];
-  return [...out, stopped, await startBot(d)];
+  if ((await tryRun(d, npmBin(d), ["ci"])) !== 0) {
+    return [...out, stopped, fail("npm-ci", "Installing dependencies failed. Check your internet connection, then run update again. The bot is stopped: run start after it works.")];
+  }
+  return [...out, stopped, ok("npm-ci"), await startBot(d)];
 }

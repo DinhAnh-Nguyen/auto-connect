@@ -10,8 +10,8 @@ export interface ChannelOptions {
   sender: Sender;
   ownerChatId: string;
   dailyCap: number;
-  /** Shown by /status; defaults to 0. */
-  searchCap?: number;
+  /** Shown by /status. */
+  searchCap: number;
   /** Drafts an invitation note for a needs_note job; null when drafting failed. */
   draftNote?: (job: Job, instruction?: string) => Promise<string | null>;
   now?: () => Date;
@@ -46,6 +46,13 @@ const HELP: Record<Lang, string> = {
   fr: "Envoyez-moi une demande et je vous connecte sur LinkedIn. Exemples :\n- Connecte-moi avec Jane Doe, étudiante au SAIT rencontrée à un hackathon\n- Ajoute https://www.linkedin.com/in/jane-doe\n\nCommandes : /status montre la file, /resume la relance après une pause.",
 };
 
+const NOT_PAUSED: Record<Lang, string> = { en: "The queue wasn't paused.", fr: "La file n'était pas en pause." };
+const RESUMED: Record<Lang, string> = { en: "Resumed. The queue is running again.", fr: "Reprise. La file tourne à nouveau." };
+const STATUS: Record<Lang, { paused: (reason: string) => string; running: string; unknown: string; connections: string; searches: string; queued: string }> = {
+  en: { paused: (r) => `Paused: ${r}.`, running: "Running.", unknown: "unknown", connections: "Connections today", searches: "Searches today", queued: "Queued" },
+  fr: { paused: (r) => `En pause : ${r}.`, running: "En cours.", unknown: "inconnue", connections: "Connexions aujourd'hui", searches: "Recherches aujourd'hui", queued: "En attente" },
+};
+
 export function createChannel(opts: ChannelOptions): Channel {
   const { store, sender, ownerChatId } = opts;
   const now = opts.now ?? (() => new Date());
@@ -76,13 +83,17 @@ export function createChannel(opts: ChannelOptions): Channel {
     const say = (text: string): Promise<void> => sender.send({ text, urgent: false, buttons: [] });
     if (command === "help" || command === "aide") return say(HELP[command === "aide" ? "fr" : lang]);
     if (command === "resume") {
-      if (!store.isPaused()) return say(lang === "fr" ? "La file n'était pas en pause." : "The queue wasn't paused.");
+      if (!store.isPaused()) return say(NOT_PAUSED[lang]);
       store.resume();
-      return say(lang === "fr" ? "Reprise. La file tourne à nouveau." : "Resumed. The queue is running again.");
+      return say(RESUMED[lang]);
     }
-    const reason = store.pauseReason();
-    const state = store.isPaused() ? `Paused: ${reason ?? "unknown"}.` : "Running.";
-    const counts = `Connections today: ${String(store.capUsedToday())}/${String(opts.dailyCap)}\nSearches today: ${String(store.searchesToday())}/${String(opts.searchCap ?? 0)}\nQueued: ${String(store.queuedCount())}`;
+    const t = STATUS[lang];
+    const state = store.isPaused() ? t.paused(store.pauseReason() ?? t.unknown) : t.running;
+    const counts = [
+      `${t.connections}: ${String(store.capUsedToday())}/${String(opts.dailyCap)}`,
+      `${t.searches}: ${String(store.searchesToday())}/${String(opts.searchCap)}`,
+      `${t.queued}: ${String(store.queuedCount())}`,
+    ].join("\n");
     return say(`${state}\n${counts}`);
   };
 

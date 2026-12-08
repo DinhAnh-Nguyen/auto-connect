@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { formatStep, type CommandResult } from "./engine.js";
-import { launchdPlist, registerAutostart, removeAutostart, runStart, runStop, runUpdate, type ServiceDeps } from "./service.js";
+import { launchdPlist, needsShell, windowsTaskCommand, registerAutostart, removeAutostart, runStart, runStop, runUpdate, type ServiceDeps } from "./service.js";
 
 interface Opts {
   platform: string;
@@ -167,10 +167,10 @@ describe("start and stop", () => {
 describe("update", () => {
   it("pulls, installs, then restarts, in that order", async () => {
     const { s, deps } = fake({ platform: "win32", registered: true, botUp: true });
-    expect((await runUpdate(deps)).map(formatStep)).toEqual(["OK git-pull", "OK npm-ci", "OK stop", "OK start"]);
+    expect((await runUpdate(deps)).map(formatStep)).toEqual(["OK git-pull", "OK stop", "OK npm-ci", "OK start"]);
     const order = s.cmds.map((c) => c.split(" ").slice(0, 2).join(" "));
-    expect(order.indexOf("git pull")).toBeLessThan(order.indexOf("npm.cmd ci"));
-    expect(order.indexOf("npm.cmd ci")).toBeLessThan(order.indexOf("schtasks /End"));
+    expect(order.indexOf("git pull")).toBeLessThan(order.indexOf("schtasks /End"));
+    expect(order.indexOf("schtasks /End")).toBeLessThan(order.indexOf("npm.cmd ci"));
   });
 
   it("stops at a failed pull and leaves the running bot alone", async () => {
@@ -183,6 +183,20 @@ describe("update", () => {
 
   it("stops at a failed install before restarting", async () => {
     const { deps } = fake({ platform: "darwin", registered: true, botUp: true, failCmd: "npm ci" });
-    expect((await runUpdate(deps)).map(formatStep)[1]).toMatch(/^FAIL npm-ci: /);
+    expect((await runUpdate(deps)).map(formatStep).at(-1)).toMatch(/^FAIL npm-ci: /);
+  });
+});
+
+describe("windows commands", () => {
+  it("the logon task quotes a repo path that contains a space", () => {
+    expect(windowsTaskCommand("C:\\Users\\Jane Doe\\auto-connect")).toBe('cmd /c "cd /d "C:\\Users\\Jane Doe\\auto-connect" && npm run serve >> auto-connect.log 2>&1"');
+  });
+
+  it("only npm and npx need a shell, and only on Windows", () => {
+    expect(needsShell("npm.cmd", "win32")).toBe(true);
+    expect(needsShell("npx", "win32")).toBe(true);
+    expect(needsShell("git", "win32")).toBe(false);
+    expect(needsShell("C:\\Program Files\\claude.exe", "win32")).toBe(false);
+    expect(needsShell("npm", "darwin")).toBe(false);
   });
 });

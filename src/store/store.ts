@@ -265,7 +265,7 @@ export function openStore(opts: OpenStoreOptions): Store {
       ).run(linkedinUrl, id);
     },
     queuedCount() {
-      const row = db.prepare("SELECT COUNT(*) AS n FROM jobs WHERE status IN ('queued', 'running')").get() as { n: number };
+      const row = db.prepare("SELECT COUNT(*) AS n FROM jobs WHERE status = 'queued'").get() as { n: number };
       return row.n;
     },
     queuedAhead(id) {

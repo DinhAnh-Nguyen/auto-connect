@@ -15,7 +15,7 @@ function setup() {
     },
   };
   const confirms: [number, string][] = [];
-  const channel = createChannel({ store, sender, ownerChatId: "42", dailyCap: 5 });
+  const channel = createChannel({ store, sender, ownerChatId: "42", dailyCap: 5, searchCap: 15 });
   channel.onConfirm = (id, url) => {
     confirms.push([id, url]);
   };
@@ -271,6 +271,7 @@ describe("draft a note", () => {
       sender: { send: (r) => { sent.push(r); return Promise.resolve(); } },
       ownerChatId: "42",
       dailyCap: 5,
+      searchCap: 15,
       draftNote: (job, instruction) => { seen.push(job); asks.push(instruction); return Promise.resolve(draft); },
     });
     await channel.handleMessage(msg("connect me with Jane Doe, we met at the hackathon"));

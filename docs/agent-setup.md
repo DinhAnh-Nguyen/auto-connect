@@ -13,9 +13,9 @@ For Claude Code, when the owner says **"Set up auto-connect for me."** Do every 
 
 1. **Get the project.** If you are not already inside the auto-connect folder:
    `git clone https://github.com/DinhAnh-Nguyen/auto-connect.git`, then `cd auto-connect`.
-2. **Install what is missing.** Node 22 or newer, Git and Claude Code.
-   - Windows: `winget install OpenJS.NodeJS.LTS` and `winget install Git.Git`.
-   - Mac: `brew install node git`.
+2. **Install what is missing.** Node 22 or newer, Git, Google Chrome (the LinkedIn login window needs it) and Claude Code.
+   - Windows: `winget install OpenJS.NodeJS.LTS` and `winget install Git.Git` and `winget install Google.Chrome`.
+   - Mac: `brew install node git` and `brew install --cask google-chrome`.
    - The owner must approve any admin or password prompt. Open a new terminal after installing so the tools are found.
 3. **Install packages:** `npm install`.
 4. **Run setup:** `npm run setup`. It asks questions when the owner is at the terminal.

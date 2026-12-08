@@ -4,19 +4,19 @@ import { closeSync, openSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir, platform } from "node:os";
 import { dirname } from "node:path";
-import type { ServiceDeps } from "./service.js";
+import { needsShell, type ServiceDeps } from "./service.js";
 import { createInterface } from "node:readline/promises";
 import { chromium } from "playwright-core";
 import { runSetup, parseSetupArgs, SETUP_HELP, type SetupDeps } from "./setup-engine.js";
 import { runReset, parseResetArgs, RESET_HELP } from "./reset-engine.js";
-import { claudeArgs, ACT_TOOLS, claudeBin, claudeEnv } from "../runner/claude.js";
+import { claudeArgs, PROBE_TOOLS, BROWSER_PROFILE_DIR, REPO_DIR, claudeBin, claudeEnv } from "../runner/claude.js";
 import { formatStep, type CommandResult, type LoginState, type OpsDeps, type StepResult } from "./engine.js";
 
 const CMD_TIMEOUT_MS = 4 * 60_000;
 
 function run(cmd: string, args: string[]): Promise<CommandResult> {
   return new Promise((resolve, reject) => {
-    execFile(cmd, args, { timeout: CMD_TIMEOUT_MS, windowsHide: true, env: claudeEnv() }, (err, stdout, stderr) => {
+    execFile(cmd, args, { cwd: REPO_DIR, timeout: CMD_TIMEOUT_MS, windowsHide: true, env: claudeEnv(), shell: needsShell(cmd) }, (err, stdout, stderr) => {
       if (err?.code === "ENOENT") {
         reject(new Error(`${cmd} is not installed`));
         return;
@@ -32,7 +32,7 @@ const PROBE_PROMPT =
 
 /** Login-state probe: one page load of the feed in the repo's browser profile (mcp.json), nothing else. */
 async function linkedinProbe(): Promise<LoginState> {
-  const r = await run(claudeBin(), claudeArgs(PROBE_PROMPT, ACT_TOOLS));
+  const r = await run(claudeBin(), claudeArgs(PROBE_PROMPT, PROBE_TOOLS));
   return r.code === 0 && /LOGGED_IN/.test(r.stdout) && !/LOGGED_OUT/.test(r.stdout) ? "logged_in" : "logged_out";
 }
 
@@ -63,12 +63,17 @@ export async function main(command: (deps: OpsDeps) => Promise<StepResult[]>): P
 }
 
 /** Visible login window in the bot's own profile. Only loads the login page and waits for the feed: no clicks, no typing, no searching. */
-async function linkedinLogin(timeoutMs: number): Promise<LoginState> {
-  const dir = process.env.BROWSER_PROFILE_DIR ?? "./.browser-profile";
-  const context = await chromium.launchPersistentContext(dir, { headless: false, channel: "chrome" });
+async function linkedinLogin(timeoutMs: number): Promise<LoginState | "no_chrome"> {
+  let context;
+  try {
+    context = await chromium.launchPersistentContext(BROWSER_PROFILE_DIR, { headless: false, channel: "chrome" });
+  } catch {
+    return "no_chrome";
+  }
   try {
     const page = context.pages()[0] ?? (await context.newPage());
-    await page.goto("https://www.linkedin.com/login");
+    // The feed sends a logged-out profile to the login page and a flagged one to its checkpoint, so one URL covers both.
+    await page.goto("https://www.linkedin.com/feed/");
     await page.waitForURL(/linkedin\.com\/feed/, { timeout: timeoutMs });
     return "logged_in";
   } catch {
@@ -81,7 +86,7 @@ async function linkedinLogin(timeoutMs: number): Promise<LoginState> {
 /** Runs a program in the background (own process, output to logFile) that outlives this command. */
 function spawnDetached(cmd: string, args: string[], opts: { cwd: string; logFile: string }): Promise<number> {
   const out = openSync(opts.logFile, "a");
-  const child = spawn(cmd, args, { cwd: opts.cwd, detached: true, stdio: ["ignore", out, out], windowsHide: true, shell: platform() === "win32" });
+  const child = spawn(cmd, args, { cwd: opts.cwd, detached: true, stdio: ["ignore", out, out], windowsHide: true, shell: needsShell(cmd) });
   closeSync(out);
   child.unref();
   return Promise.resolve(child.pid ?? 0);
@@ -91,7 +96,7 @@ export function realServiceDeps(): ServiceDeps {
   return {
     ...realDeps(),
     platform: platform(),
-    repoDir: process.cwd(),
+    repoDir: REPO_DIR,
     homeDir: homedir(),
     fs: {
       read: async (p) => {

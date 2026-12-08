@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { formatStep, type CommandResult, type StepResult } from "./engine.js";
+import { DEFAULT_DAILY_CAP, DEFAULT_SEARCH_CAP } from "../config.js";
 import { parseSetupArgs, runSetup, SETUP_HELP, type SetupDeps } from "./setup-engine.js";
 
+const ENV = "C:/repo\\.env";
+const ENV_EXAMPLE = "C:/repo\\.env.example";
 const ok = (stdout = ""): CommandResult => ({ code: 0, stdout, stderr: "" });
 const EXAMPLE = "AUTH_TOKEN=change-me-long-random-string\nDAILY_CAP=5\nSEARCH_CAP=15\nTELEGRAM_BOT_TOKEN=\nTELEGRAM_OWNER_CHAT_ID=\n";
 
@@ -12,12 +15,13 @@ interface Opts {
   messageAfterPolls?: number;
   loggedIn?: boolean;
   loginSucceeds?: boolean;
+  noChrome?: boolean;
   answers?: string[];
 }
 
 function fake(o: Opts = {}) {
   const s = {
-    files: { ".env.example": EXAMPLE, ...o.files } as Record<string, string>,
+    files: { [ENV_EXAMPLE]: EXAMPLE, ...o.files } as Record<string, string>,
     http: [] as string[],
     sent: [] as string[],
     emitted: [] as string[],
@@ -90,6 +94,7 @@ function fake(o: Opts = {}) {
     randomToken: () => "random-token-abc",
     linkedinLogin: () => {
       s.loginCalls++;
+      if (o.noChrome) return Promise.resolve("no_chrome");
       if (o.loginSucceeds !== false) s.loggedIn = true;
       return Promise.resolve(o.loginSucceeds !== false ? "logged_in" : "logged_out");
     },
@@ -108,7 +113,7 @@ describe("setup", () => {
     const out = lines(await f.run());
     expect(out.filter((l) => !l.startsWith("OK "))).toEqual([]);
     expect(f.s.emitted).toContain("NEED_HUMAN telegram-message: Send any message to your bot in Telegram now (open the bot and type hi). Waiting for it.");
-    const env = f.s.files[".env"] ?? "";
+    const env = f.s.files[ENV] ?? "";
     expect(env).toContain("TELEGRAM_OWNER_CHAT_ID=42");
     expect(env).toContain("TELEGRAM_BOT_TOKEN=good:token");
     expect(env).toContain("AUTH_TOKEN=random-token-abc");
@@ -123,7 +128,7 @@ describe("setup", () => {
     const f = fake({ noBinaries: true });
     const out = lines(await f.run());
     expect(find(out, "node")).toMatch(/^FAIL node: /);
-    expect(f.s.files[".env"]).toBeUndefined();
+    expect(f.s.files[ENV]).toBeUndefined();
     expect(f.s.http).toEqual([]);
   });
 
@@ -137,7 +142,7 @@ describe("setup", () => {
     const out = lines(await f.run({ telegramToken: "bad" }));
     expect(find(out, "telegram-token")).toMatch(/^FAIL telegram-token: .*BotFather/);
     expect(f.s.polls).toBe(0);
-    expect(f.s.files[".env"]).toBeUndefined();
+    expect(f.s.files[ENV]).toBeUndefined();
   });
 
   it("with no token and --yes, asks the human to create a bot; without --yes it asks the question", async () => {
@@ -145,7 +150,7 @@ describe("setup", () => {
     expect(find(lines(await a.run({ telegramToken: undefined })), "telegram-token")).toMatch(/^NEED_HUMAN telegram-token: .*--telegram-token/);
     const b = fake({ answers: ["good:token"] });
     const out = lines(await b.run({ telegramToken: undefined, yes: false }));
-    expect(b.s.asked).toBe(1);
+    expect(b.s.asked).toBe(2); // the token, then the auto-start question
     expect(find(out, "telegram-token")).toBe("OK telegram-token");
   });
 
@@ -170,18 +175,51 @@ describe("setup", () => {
     expect(f.s.sent).toEqual([]);
   });
 
+  it("tells the person to install Chrome instead of crashing when the login window cannot open", async () => {
+    const f = fake({ noChrome: true });
+    const out = lines(await f.run());
+    expect(find(out, "linkedin-login")).toMatch(/^FAIL linkedin-login: .*Install Google Chrome from https:\/\/www\.google\.com\/chrome and run setup again/);
+    expect(f.s.sent).toEqual([]);
+  });
+
+  it("opens the login window when the probe reports a checkpoint or logged-out page", async () => {
+    const f = fake({ loggedIn: false });
+    await f.run();
+    expect(f.s.loginCalls).toBe(1);
+  });
+
+  it("writes the same cap defaults the config uses", async () => {
+    const f = fake({ files: { [ENV_EXAMPLE]: "AUTH_TOKEN=x\n" } });
+    await f.run();
+    expect(f.s.files[ENV]).toContain(`DAILY_CAP=${String(DEFAULT_DAILY_CAP)}`);
+    expect(f.s.files[ENV]).toContain(`SEARCH_CAP=${String(DEFAULT_SEARCH_CAP)}`);
+  });
+
+  it("asks about auto-start when run by hand, and skips the question with --yes or --autostart", async () => {
+    const asked = fake({ loggedIn: true, answers: ["n"] });
+    const out = lines(await asked.run({ yes: false }));
+    expect(asked.s.asked).toBe(1);
+    expect(out.some((l) => l.includes("autostart"))).toBe(false);
+    const yes = fake({ loggedIn: true });
+    await yes.run();
+    expect(yes.s.asked).toBe(0);
+    const flag = fake({ loggedIn: true, answers: ["y"] });
+    await flag.run({ yes: false, autostart: "no" });
+    expect(flag.s.asked).toBe(0);
+  });
+
   it("is safe to re-run: done steps are skipped and the token is kept", async () => {
     const f = fake();
     await f.run();
     const polls = f.s.polls;
     const logins = f.s.loginCalls;
-    const envBefore = f.s.files[".env"];
+    const envBefore = f.s.files[ENV];
     f.deps.randomToken = () => "different";
     const out = lines(await f.run());
     expect(out.filter((l) => !l.startsWith("OK "))).toEqual([]);
     expect(f.s.polls).toBe(polls);
     expect(f.s.loginCalls).toBe(logins);
-    expect(f.s.files[".env"]).toBe(envBefore);
+    expect(f.s.files[ENV]).toBe(envBefore);
   });
 
   it("registers auto-start and starts the bot by default, then healthz passes in the final doctor", async () => {

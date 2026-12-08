@@ -1,3 +1,4 @@
+import { BROWSER_PROFILE_NAME } from "../runner/claude.js";
 import { fail, ok, type StepResult } from "./engine.js";
 import { removeAutostart, stopBot, type ServiceDeps } from "./service.js";
 
@@ -45,7 +46,7 @@ export async function runReset(d: ResetDeps, opts: ResetOptions): Promise<StepRe
 
   const sep = d.platform === "win32" ? "\\" : "/";
   const resolve = (p: string): string => (isAbs(p) ? p : `${d.repoDir}${sep}${p.replace(/^\.[\\/]/, "")}`);
-  const profile = resolve(d.env.BROWSER_PROFILE_DIR ?? "./.browser-profile");
+  const profile = resolve(BROWSER_PROFILE_NAME);
   const db = resolve(d.env.DB_PATH ?? "data/auto-connect.db");
   const envFile = resolve(".env");
 
