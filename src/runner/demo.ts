@@ -38,6 +38,19 @@ export function createDemoRunner(stepMs = 4000): Runner {
       const first = name.split(" ")[0] ?? name;
       return { ok: true, value: `Hi ${first}, great meeting you at the hackathon! Would love to stay in touch.` };
     },
+    async extractMemory({ message }) {
+      await pause();
+      const event = /\bat (?:the )?([A-Z][\w ]{2,40}?)(?:[,.]|$)/.exec(message)?.[1];
+      return { ok: true, value: JSON.stringify({ event: event ? { name: event } : null, talkedAbout: [], promises: [] }) };
+    },
+    async draftFollowUp({ name, lang }) {
+      await pause();
+      const first = name.split(" ")[0] ?? name;
+      return {
+        ok: true,
+        value: lang === "fr" ? `Salut ${first}, ravi de t'avoir rencontré ! On reste en contact ?` : `Hi ${first}, great meeting you! Let's keep in touch.`,
+      };
+    },
     async act() {
       await pause();
       return { ok: true, value: "connected" };

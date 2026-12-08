@@ -29,6 +29,16 @@ export interface Runner {
     instruction?: string;
     previous?: string | null;
   }): Promise<RunnerResult<string>>;
+  /**
+   * Reads the owner's connect request and returns raw JSON about the meeting (event, topics, promises),
+   * parsed by crm/extract.ts. No tools: it can only read the text it is given (ADR-0016).
+   */
+  extractMemory(input: { message: string; today: string }): Promise<RunnerResult<string>>;
+  /**
+   * Drafts a short follow-up message to someone from what the owner's notes say about them (no tools).
+   * Shown to the owner to copy; the bot never sends it (ADR-0016).
+   */
+  draftFollowUp(input: { name: string; notes: string[]; lang: "en" | "fr" }): Promise<RunnerResult<string>>;
   /** Opens the profile with Playwright MCP and clicks Connect, adding the note only if given. */
   act(input: { linkedinUrl: string; note: string | null }): Promise<RunnerResult<ActOutcome>>;
 }

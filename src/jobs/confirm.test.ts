@@ -1,3 +1,4 @@
+import { crmRunnerStub } from "../runner/testing.js";
 import { describe, expect, it } from "vitest";
 import type { ActOutcome, Runner } from "../runner/types.js";
 import { openStore } from "../store/store.js";
@@ -19,7 +20,7 @@ function setup(opts: { cap?: number; act?: ActOutcome } = {}) {
   const store = openStore({ path: ":memory:" });
   const log = { resolve: 0, act: 0, delays: 0 };
   const runner: Runner = {
-    resolve: () => {
+    ...crmRunnerStub, resolve: () => {
       log.resolve++;
       return Promise.resolve({ ok: true, value: weak });
     },

@@ -1,3 +1,4 @@
+import { crmRunnerStub } from "../runner/testing.js";
 import { describe, expect, it } from "vitest";
 import type { ActOutcome, Reporter, Runner, RunnerResult, SearchOutcome } from "../runner/types.js";
 import { openStore, type Job } from "../store/store.js";
@@ -22,7 +23,7 @@ function setup(opts: { resolve?: RunnerResult<string>[]; act?: RunnerResult<ActO
   const searches = [...(opts.search ?? [])];
   const log = { resolve: 0, act: 0, search: 0, delays: 0, notified: [] as Job[], notices: [] as { kind: string; jobId: number }[] };
   const runner: Runner = {
-    resolve: () => {
+    ...crmRunnerStub, resolve: () => {
       log.resolve++;
       return Promise.resolve(resolves.shift() ?? { ok: true, value: strong });
     },
@@ -314,7 +315,7 @@ describe("job kinds", () => {
     const notified: Job[] = [];
     const worker = createWorker({
       store,
-      runner: { resolve: () => Promise.reject(new Error("no")), searchLinkedIn: () => Promise.reject(new Error("no")), draftNote: () => Promise.reject(new Error("no")), act: () => Promise.reject(new Error("no")) },
+      runner: { ...crmRunnerStub, resolve: () => Promise.reject(new Error("no")), searchLinkedIn: () => Promise.reject(new Error("no")), draftNote: () => Promise.reject(new Error("no")), act: () => Promise.reject(new Error("no")) },
       reporter: { notify: (j) => { notified.push(j); return Promise.resolve(); } },
       delay: () => Promise.resolve(),
       threshold: 0.85,
@@ -335,7 +336,7 @@ describe("job kinds", () => {
     const store = openStore({ path: ":memory:", now: () => now });
     const worker = createWorker({
       store,
-      runner: { resolve: () => Promise.reject(new Error("no")), searchLinkedIn: () => Promise.reject(new Error("no")), draftNote: () => Promise.reject(new Error("no")), act: () => Promise.reject(new Error("no")) },
+      runner: { ...crmRunnerStub, resolve: () => Promise.reject(new Error("no")), searchLinkedIn: () => Promise.reject(new Error("no")), draftNote: () => Promise.reject(new Error("no")), act: () => Promise.reject(new Error("no")) },
       reporter: { notify: () => Promise.resolve() },
       delay: () => Promise.resolve(),
       threshold: 0.85,
@@ -356,7 +357,7 @@ describe("job kinds", () => {
     const store = openStore({ path: ":memory:" });
     const worker = createWorker({
       store,
-      runner: { resolve: () => Promise.reject(new Error("no")), searchLinkedIn: () => Promise.reject(new Error("no")), draftNote: () => Promise.reject(new Error("no")), act: () => Promise.reject(new Error("no")) },
+      runner: { ...crmRunnerStub, resolve: () => Promise.reject(new Error("no")), searchLinkedIn: () => Promise.reject(new Error("no")), draftNote: () => Promise.reject(new Error("no")), act: () => Promise.reject(new Error("no")) },
       reporter: { notify: () => Promise.resolve() },
       delay: () => Promise.resolve(),
       threshold: 0.85,
@@ -374,7 +375,7 @@ describe("job kinds", () => {
     const after: number[] = [];
     const w = createWorker({
       store,
-      runner: { resolve: () => Promise.resolve({ ok: true, value: after.length === 0 ? strong : weak }), searchLinkedIn: () => Promise.reject(new Error("no")), draftNote: () => Promise.reject(new Error("no")), act: () => Promise.resolve({ ok: true, value: "connected" }) },
+      runner: { ...crmRunnerStub, resolve: () => Promise.resolve({ ok: true, value: after.length === 0 ? strong : weak }), searchLinkedIn: () => Promise.reject(new Error("no")), draftNote: () => Promise.reject(new Error("no")), act: () => Promise.resolve({ ok: true, value: "connected" }) },
       reporter: { notify: () => Promise.resolve() },
       delay: () => Promise.resolve(),
       threshold: 0.85,
