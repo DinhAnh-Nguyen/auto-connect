@@ -326,3 +326,58 @@ describe("draft a note", () => {
     expect(store.getJob(1)?.status).toBe("needs_note");
   });
 });
+
+describe("intent router (C6)", () => {
+  it("asks instead of connecting when the message isn't clearly a connect request", async () => {
+    const { store, sent, channel } = setup();
+    await channel.handleMessage(msg("Jane Doe from the Shopify booth"));
+    expect(store.getJob(1)).toBeUndefined();
+    expect(sent.at(-1)?.buttons.map((b) => b.data)).toEqual(["ask:connect"]);
+    await channel.handleTap({ chatId: "42", data: "ask:connect" });
+    expect(store.getJob(1)).toMatchObject({ status: "queued", query: "Jane Doe from the Shopify booth" });
+    // The pending text is used once: a second tap does nothing.
+    await channel.handleTap({ chatId: "42", data: "ask:connect" });
+    expect(store.getJob(2)).toBeUndefined();
+  });
+
+  it("a recall-shaped message never queues a connect", async () => {
+    const { store, channel } = setup();
+    await channel.handleMessage(msg("what did I talk about with Raj?"));
+    expect(store.getJob(1)).toBeUndefined();
+  });
+
+  it("a recall question doesn't answer an open 'which company?' question", async () => {
+    const { store, sent, channel } = setup();
+    await channel.handleMessage(msg("connect me with Jane Doe from SAIT"));
+    store.setStatus(1, "needs_confirmation", { candidates: [] });
+    await channel.report(store.getJob(1) as Job);
+    await channel.handleMessage(msg("who did I meet at Toronto JS?", "42", "2"));
+    expect(store.getJob(1)).toMatchObject({ status: "needs_confirmation", query: "connect me with Jane Doe from SAIT" });
+    expect(store.getJob(2)).toBeUndefined();
+    expect(sent.at(-1)?.buttons.map((b) => b.data)).toEqual(["ask:connect"]);
+  });
+
+  it("hands recall and note to the CRM when it is wired", async () => {
+    const store = openStore({ path: ":memory:" });
+    const seen: string[] = [];
+    const channel = createChannel({
+      store,
+      sender: { send: () => Promise.resolve() },
+      ownerChatId: "42",
+      dailyCap: 5,
+      searchCap: 15,
+      crm: {
+        handleText: (intent, text) => {
+          seen.push(`${intent}:${text}`);
+          return Promise.resolve();
+        },
+        handleCommand: () => Promise.resolve(false),
+        handleTap: () => Promise.resolve(false),
+      },
+    });
+    await channel.handleMessage(msg("remind me about Jane", "42", "1"));
+    await channel.handleMessage(msg("note for Jane: loves Rust", "42", "2"));
+    expect(seen).toEqual(["recall:remind me about Jane", "note:note for Jane: loves Rust"]);
+    expect(store.getJob(1)).toBeUndefined();
+  });
+});

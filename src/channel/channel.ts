@@ -1,10 +1,12 @@
 import type { NoticeKind } from "../runner/types.js";
 import { canonicalOrSelf } from "../crm/url.js";
+import { z } from "zod";
+import { classify } from "../crm/classify.js";
 import { enqueueConnect } from "../jobs/enqueue.js";
 import type { Job, Store } from "../store/store.js";
 import { ackReply, draftReply, followUpReply, parseCandidates, renderNotice, renderReply } from "./replies.js";
 import { computeWeeklySummary, renderSummary } from "./summary.js";
-import type { Channel, Inbound, Lang, Sender, Tap } from "./types.js";
+import type { Channel, Inbound, Lang, Reply, Sender, Tap } from "./types.js";
 
 export interface ChannelOptions {
   store: Store;
@@ -15,7 +17,37 @@ export interface ChannelOptions {
   searchCap: number;
   /** Drafts an invitation note for a needs_note job; null when drafting failed. */
   draftNote?: (job: Job, instruction?: string) => Promise<string | null>;
+  /** The follow-up CRM (ADR-0016): recall, notes and their commands. Without it, only connects are possible. */
+  crm?: CrmChat;
   now?: () => Date;
+}
+
+/** What the channel hands to the CRM. Each method says whether it took the input. */
+export interface CrmChat {
+  handleText(intent: "recall" | "note", text: string, lang: Lang): Promise<void>;
+  /** A slash command such as /who or /note; false when it isn't a CRM command. */
+  handleCommand(name: string, args: string, lang: Lang): Promise<boolean>;
+  /** A button tap; false when the data isn't a CRM button. */
+  handleTap(data: string): Promise<boolean>;
+}
+
+/** A message the router couldn't place, kept until the owner taps Look up or Connect. */
+const ASK_KEY = "chat.pending_ask";
+const PendingAskSchema = z.object({ text: z.string(), lang: z.enum(["en", "fr"]), chatId: z.string(), messageId: z.string() });
+type PendingAsk = z.infer<typeof PendingAskSchema>;
+
+const ASK: Record<Lang, { text: string; lookup: string; connect: string }> = {
+  en: { text: "Do you want me to look this up in your notes, or connect on LinkedIn?", lookup: "Look up", connect: "Connect" },
+  fr: { text: "Voulez-vous que je cherche dans vos notes, ou que je vous connecte sur LinkedIn ?", lookup: "Chercher", connect: "Connecter" },
+};
+
+function askIntentReply(lang: Lang, canLookUp: boolean): Reply {
+  const t = ASK[lang];
+  return {
+    text: t.text,
+    urgent: false,
+    buttons: [...(canLookUp ? [{ label: t.lookup, data: "ask:lookup" }] : []), { label: t.connect, data: "ask:connect" }],
+  };
 }
 
 /** Requests are free text: Claude pulls out the person in Resolve. Very short messages ("hi") get usage help. */
@@ -98,6 +130,37 @@ export function createChannel(opts: ChannelOptions): Channel {
     return say(`${state}\n${counts}`);
   };
 
+  /** Queues a connect job for a message the router (or the owner's tap) read as a connect request. */
+  const startConnect = async (query: string, lang: Lang, chatId: string, messageId: string): Promise<void> => {
+    const link = PROFILE_URL.exec(query)?.[0];
+    if (query.split(/\s+/).length < MIN_WORDS && !link) {
+      await sender.send({ text: USAGE[lang], urgent: false, buttons: [] });
+      return;
+    }
+    const res = enqueueConnect(store, { query, lang, idempotencyKey: `chat:${chatId}:${messageId}` });
+    if (!res.ok) {
+      await sender.send({ text: USAGE[lang], urgent: false, buttons: [] });
+      return;
+    }
+    // A pasted profile link needs no search: queue it as already confirmed (dedupe, cap, delay still apply).
+    if (link && res.job.status === "queued" && res.job.linkedinUrl === null) {
+      store.setStatus(res.job.id, "needs_confirmation");
+      store.confirm(res.job.id, canonicalOrSelf(link));
+    }
+    // A redelivered message returns the existing job: report its real state instead of a fresh ack.
+    const job = store.getJob(res.job.id) ?? res.job;
+    await sender.send(
+      job.status === "queued" ? ackReply(job, lang, store.queuedAhead(job.id), Boolean(link)) : renderReply(job, lang),
+    );
+  };
+
+  const readAsk = (): PendingAsk | undefined => {
+    const raw = store.getMeta(ASK_KEY);
+    if (raw === undefined) return undefined;
+    const parsed = PendingAskSchema.safeParse(JSON.parse(raw));
+    return parsed.success ? parsed.data : undefined;
+  };
+
   const channel: Channel = {
     async handleMessage(msg: Inbound) {
       if (msg.chatId !== ownerChatId) return;
@@ -109,12 +172,15 @@ export function createChannel(opts: ChannelOptions): Channel {
         return;
       }
       const link = PROFILE_URL.exec(query)?.[0];
+      const intent = classify(query);
 
       // The bot asked a follow-up question in the last 30 min: this message answers it.
       const open = store.openQuestion();
       // While a note is pending, an edit instruction ("add that we met...") answers it even if it starts like a request.
       const editsNote = open?.status === "needs_note" && NOTE_INSTRUCTION.test(query);
-      if (open && (editsNote || !NEW_REQUEST.test(query))) {
+      // A recall or note never answers a "which company?" question: that answer would spend a LinkedIn search.
+      const crmShaped = intent === "recall" || intent === "note";
+      if (open && (editsNote || !NEW_REQUEST.test(query)) && (open.status === "needs_note" || !crmShaped)) {
         if (open.status === "needs_note") {
           // A typed note is never sent straight away: it is shown back for a Send this tap (ADR-0014).
           await proposeNote(open, query);
@@ -128,29 +194,35 @@ export function createChannel(opts: ChannelOptions): Channel {
         return;
       }
 
-      if (query.split(/\s+/).length < MIN_WORDS && !PROFILE_URL.test(query)) {
+      if (intent === "connect") {
+        await startConnect(query, lang, msg.chatId, msg.messageId);
+        return;
+      }
+      if (opts.crm && (intent === "recall" || intent === "note")) {
+        await opts.crm.handleText(intent, query, lang);
+        return;
+      }
+      if (query.split(/\s+/).length < MIN_WORDS) {
         await sender.send({ text: USAGE[lang], urgent: false, buttons: [] });
         return;
       }
-      const res = enqueueConnect(store, { query, lang, idempotencyKey: `chat:${msg.chatId}:${msg.messageId}` });
-      if (!res.ok) {
-        await sender.send({ text: USAGE[lang], urgent: false, buttons: [] });
-        return;
-      }
-      // A pasted profile link needs no search: queue it as already confirmed (dedupe, cap, delay still apply).
-      if (link && res.job.status === "queued" && res.job.linkedinUrl === null) {
-        store.setStatus(res.job.id, "needs_confirmation");
-        store.confirm(res.job.id, canonicalOrSelf(link));
-      }
-      // A redelivered message returns the existing job: report its real state instead of a fresh ack.
-      const job = store.getJob(res.job.id) ?? res.job;
-      await sender.send(
-        job.status === "queued" ? ackReply(job, lang, store.queuedAhead(job.id), Boolean(link)) : renderReply(job, lang),
-      );
+      // Unsure: ask, and keep the text so a tap can act on it. Nothing is queued until the owner picks.
+      store.setMeta(ASK_KEY, JSON.stringify({ text: query, lang, chatId: msg.chatId, messageId: msg.messageId } satisfies PendingAsk));
+      await sender.send(askIntentReply(lang, Boolean(opts.crm)));
     },
 
     async handleTap(tap: Tap) {
       if (tap.chatId !== ownerChatId) return;
+      const ask = /^ask:(connect|lookup)$/.exec(tap.data);
+      if (ask) {
+        const pending = readAsk();
+        store.setMeta(ASK_KEY, undefined);
+        if (!pending) return;
+        if (ask[1] === "connect") await startConnect(pending.text, pending.lang, pending.chatId, pending.messageId);
+        else if (opts.crm) await opts.crm.handleText("recall", pending.text, pending.lang);
+        return;
+      }
+      if (opts.crm && (await opts.crm.handleTap(tap.data))) return;
       const draft = /^(draft|usedraft):(\d+)$/.exec(tap.data);
       if (draft) {
         const job = store.getJob(Number(draft[2]));
