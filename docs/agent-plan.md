@@ -33,16 +33,16 @@ LinkedIn's User Agreement forbids using *"bots or other unauthorized automated m
 
 That puts today's browser automation (Act, the people-search fallback, C12 sync, C14 send) outside the terms. ADR-0002 accepted that risk knowingly, with rails. This plan does **not** delete that code; it adds a compliant path and makes the choice between them a setting (section 6). The agent itself never needs to know which path is used.
 
-What LinkedIn officially allows a solo developer, per [Getting access to LinkedIn APIs](https://learn.microsoft.com/en-us/linkedin/shared/authentication/getting-access):
+**The owner has no LinkedIn API access, and the plan depends on none.** For the record, this is what LinkedIn lists as open to developers ([Getting access to LinkedIn APIs](https://learn.microsoft.com/en-us/linkedin/shared/authentication/getting-access)); in practice even these need an approved app and LinkedIn's API terms, which the owner doesn't have:
 
 | Self-serve permission | What it does | Useful here? |
 |---|---|---|
-| `profile`, `email` (Sign in with LinkedIn) | Your own name, headline, photo, email | Yes, a little: fills the owner profile (section 4.3) |
-| `w_member_social` (Share on LinkedIn) | Post, comment, like **as you** | Yes: "draft a post about the hackathon", posted through the official API after approval |
+| `profile`, `email` (Sign in with LinkedIn) | Your own name, headline, photo, email | Not needed: you tell the bot your profile once (section 4.3) |
+| `w_member_social` (Share on LinkedIn) | Post, comment, like **as you** | Not available to the owner; posts go through handoff like everything else |
 | Messaging, connections, people search | Not offered self-serve | No API path; partner programs only (Sales Navigator SNAP, Talent) |
 | Member Data Portability API | Your own data via API | Only for members in the EEA or Switzerland ([docs](https://learn.microsoft.com/en-us/linkedin/dma/member-data-portability/member-data-portability-member)), so not for an owner in Canada |
 
-The reliable compliant read path is the one the CRM already uses: the official **Connections.csv export** (C9), plus whatever you tell the bot.
+So there is **no API path at all** in this plan. The reliable compliant read path is the one the CRM already uses: the official **Connections.csv export** (C9), plus whatever you tell the bot.
 
 ### 2.2 CASL (Canada's anti-spam law)
 
@@ -111,7 +111,7 @@ flowchart LR
     EX[Executor] --> GW[LinkedIn gateway]
     GW --> H[Handoff adapter<br/>you tap in LinkedIn]
     GW --> B[Browser adapter<br/>existing Playwright, opt-in]
-    GW --> API[API adapter<br/>Share on LinkedIn]
+    GW -.-> API[API adapter<br/>future, only if access is granted]
   end
   EX --> DB
   SCH[Scheduler C10] -- wakes tasks --> AT
@@ -297,7 +297,7 @@ Starter set, which together cover the scenarios you described:
 | `prep-for-event` | "Who should I catch up with before the hackathon?" | Recalls people tied to the organiser, school or topic; ranks; drafts short reconnect notes |
 | `reconnect` | "Who haven't I talked to in a while?" | Finds dormant `connected` people with open promises or shared topics |
 | `recap` | "Summarise this week's networking" | Read-only report from the DB |
-| `post` | "Draft a post about the hackathon" | Drafts a post; proposes it through the API adapter (`w_member_social`) |
+| `post` | "Draft a post about the hackathon" | Drafts a post; proposes it as a handoff card (copy text, open LinkedIn's post composer) |
 
 Adding a scenario later means adding a playbook and, only if needed, one tool. That's the **open/closed principle**: open for extension (new files), closed for modification (the loop, the gate and the executor don't change).
 
@@ -323,7 +323,7 @@ One pure function: `decide(proposal, facts) → allow | deny(reason)`, where `fa
 
 Rules, each a line in the table and each with a test:
 
-- Caps: `DAILY_CAP` (connects), `SEND_CAP` (messages), `POST_CAP` (new, posts), `SEARCH_CAP`, `SYNC_CAP`, exactly as today.
+- Caps: `DAILY_CAP` (connects), `SEND_CAP` (messages), `SEARCH_CAP`, `SYNC_CAP`, exactly as today.
 - Quiet hours (`QUIET_START`/`QUIET_END`) delay execution.
 - Messages only to `connected` people; at most one bot-assisted message per person per 7 days (ADR-0017).
 - Connects need confidence at or above `CONFIDENCE_THRESHOLD`, or an explicit pick from you.
@@ -352,16 +352,16 @@ status: pending_approval → approved → executing → done | failed | unknown
 ### 5.4 Layer 4: the executor and the LinkedIn gateway
 The executor is the only code that can act on LinkedIn, and it runs only approved proposals. It keeps every guarantee C14 designed: compare-and-set from `approved` to `executing` so one run wins; `executing` found at startup becomes `unknown` and is never retried automatically; random delay; stop and pause on any checkpoint; `/send off` and `/agent off` kill switches.
 
-The **LinkedIn gateway** is a port with three adapters (hexagonal architecture: the core talks to a socket; adapters are plugs):
+The **LinkedIn gateway** is a port with two adapters today and room for a third (hexagonal architecture: the core talks to a socket; adapters are plugs):
 
 | Adapter | How a connect or message happens | Compliance | Taps for you |
 |---|---|---|---|
 | **Handoff** (new) | The card has an **Open profile** URL button and a Telegram **copy text** button (`copy_text`, Bot API 7.11+). You tap, paste, send in the LinkedIn app, then tap **Done** so the CRM records it | Within the User Agreement: a human does the action | 3-4 |
 | ↳ *limit* | `copy_text` holds at most 256 characters. A longer draft is sent as its own message in a monospace block, which Telegram copies on tap. An invite note (≤ 300) may need trimming: the policy's length rule handles it | | |
 | **Browser** (exists) | Today's Playwright Act and C14 send, behind the same rails | Outside the User Agreement (ADR-0002's accepted risk) | 1 |
-| **API** (new, posts only) | Share on LinkedIn (`w_member_social`) via OAuth, token stored in `.env`-referenced local file | Official API | 1 |
+| **API** (not built) | Only if LinkedIn ever grants the owner API access. Listed so the port's shape doesn't assume a browser | Official API | 1 |
 
-`LINKEDIN_MODE` picks the adapter per action kind (for example `connect=handoff,message=handoff,post=api`). The agent, the policy engine and the proposals table are identical in every mode, so switching is a config change, not a rewrite. ADR-0018 records which default to ship.
+`LINKEDIN_MODE` picks the adapter per action kind (for example `connect=handoff,message=handoff,post=handoff`). The agent, the policy engine and the proposals table are identical in every mode, so switching is a config change, not a rewrite. ADR-0018 records which default to ship.
 
 Why handoff is better than it sounds: the slow part of networking isn't the tap on *Send*; it's remembering who, finding them, and knowing what to say. The agent does all of that. The last tap is yours, which also keeps your account and your reputation in your hands.
 
@@ -431,7 +431,7 @@ src/
   tools/       registry, one file per tool group (people, notes, tasks, linkedin), MCP proxy entry
   policy/      decide() and its rule table (pure)
   proposals/   proposals store, cards, approval handlers
-  executor/    runs approved proposals; LinkedInGateway port + handoff, browser, api adapters
+  executor/    runs approved proposals; LinkedInGateway port + handoff and browser adapters
   tasks/       tasks store, nextState(), scheduler hook
 prompts/
   agent.md     system rules for a turn
@@ -462,10 +462,10 @@ The same loop per ticket as crm-plan.md: one sentence of "done", failing test fi
 | **A9** | **Tasks.** Table, `nextState`, scheduler wake-ups, `/tasks`, `/cancel` | State machines; durable timers | A "remind me Friday" task survives a restart and fires once |
 | **A10** | **Playbooks and evals.** The seven playbooks; eval set of 25 messages en/fr | Evaluation design for LLM features | Eval score recorded; scenario tests per playbook |
 | **A11** | **Memory hygiene.** `owner_facts`, provenance, `/forget`, retention offer | PIPEDA basics; cascading deletes | `/forget` leaves no row or turn text naming the person |
-| **A12** | *(optional)* **Post via the official API.** OAuth for `w_member_social`, API adapter, `POST_CAP` | OAuth 2.0 authorization code flow | One real post after one tap |
+| **A12** | *(dropped)* Post via the official API. Not possible without LinkedIn API access; posts use handoff from A4 | — | — |
 | **A13** | **Docs and close-out.** ADR-0018 accepted, spec, glossary, architecture.md diagram, `.env.example`, `/help` | — | Retro lessons turned into checks |
 
-Order: A0 → A1 → A2 → A3 → A4 → A5 → A6 → A7 → A8 → A9 → A10 → A11 → A13, with A12 any time after A4. After A6 you have a working read-only agent you can talk to; that is the moment to use it for a week before building further.
+Order: A0 → A1 → A2 → A3 → A4 → A5 → A6 → A7 → A8 → A9 → A10 → A11 → A13 (A12 dropped). After A6 you have a working read-only agent you can talk to; that is the moment to use it for a week before building further.
 
 ## 9. Open questions
 
@@ -482,7 +482,7 @@ Order: A0 → A1 → A2 → A3 → A4 → A5 → A6 → A7 → A8 → A9 → A10
 - **Proposal:** an external action waiting for policy and your approval.
 - **Policy engine:** the pure function that allows or denies a proposal.
 - **Executor:** the only component that acts on LinkedIn, and only on approved proposals.
-- **LinkedIn gateway:** the port the executor uses; adapters are handoff, browser and API.
+- **LinkedIn gateway:** the port the executor uses; adapters are handoff and browser (an API adapter only if access is ever granted).
 - **Handoff:** you do the LinkedIn action yourself from a prepared card.
 - **Task:** a durable goal that can wait for you, a time or a budget.
 - **Playbook:** a written guide for one kind of scenario.
