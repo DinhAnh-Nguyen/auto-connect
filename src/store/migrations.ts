@@ -234,6 +234,30 @@ export const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    version: 7,
+    description: "conversations and turns: the agent's working memory, one conversation per chat (ADR-0018)",
+    up: (db) => {
+      db.exec(`
+        CREATE TABLE conversations (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          chat_id TEXT NOT NULL UNIQUE,
+          summary TEXT NOT NULL DEFAULT '',
+          updated_at TEXT NOT NULL
+        );
+        CREATE TABLE turns (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          conversation_id INTEGER NOT NULL REFERENCES conversations (id) ON DELETE CASCADE,
+          role TEXT NOT NULL CHECK (role IN ('owner', 'agent')),
+          text TEXT NOT NULL,
+          update_key TEXT UNIQUE,
+          job_id INTEGER,
+          created_at TEXT NOT NULL
+        );
+        CREATE INDEX turns_conversation ON turns (conversation_id, id);
+      `);
+    },
+  },
 ];
 
 export function schemaVersion(db: DatabaseSync): number {

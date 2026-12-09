@@ -1,0 +1,34 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`buildContext (golden) > a first message: today and the message only 1`] = `
+"<today>2026-12-09 (America/Toronto)</today>
+
+<message>
+who works on Rust?
+</message>"
+`;
+
+exports[`buildContext (golden) > a follow-up with history, people and an open card 1`] = `
+"<today>2026-12-09 (America/Toronto)</today>
+
+<open_cards>
+#5 invite Jane Doe, note: “Great chatting at Toronto JS!”
+</open_cards>
+
+<people_mentioned source="owner's CRM">
+{"personId":3,"name":"Jane Doe","company":"Shopify","connectionState":"none","notes":[]}
+</people_mentioned>
+
+<conversation_summary>
+Owner met Jane (Shopify) and Raj at Toronto JS; invite card for Jane is open.
+</conversation_summary>
+
+<recent_turns>
+owner: met Jane from Shopify and Raj at Toronto JS
+agent: Raj is already in your CRM. Want to invite Jane?
+</recent_turns>
+
+<message>
+make the note shorter
+</message>"
+`;
