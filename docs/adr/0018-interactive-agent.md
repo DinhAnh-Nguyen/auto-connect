@@ -15,4 +15,4 @@
 
 **Consequences:** The bot handles multi-step scenarios and remembers context across days. Claude can't reach LinkedIn directly, so a prompt injection or bad plan costs at most a rejected draft. With handoff as default, the default install stays within LinkedIn's terms; the cost is 3-4 taps per action instead of 1 and the end of "zero taps" for connects (spec v1 goal), which is why the default is the owner's decision. New tables: `conversations`, `turns`, `tasks`, `proposals`, `actions`, `owner_facts`. Agent turns add Pro usage; the router keeps routine messages off the LLM. To undo: `/agent off`; tables can stay.
 
-Plan: [agent-plan.md](../agent-plan.md).
+Plan: [agent-plan.md](../agent-plan.md). User flows: [agent-flows.md](../agent-flows.md).
