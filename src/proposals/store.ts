@@ -60,6 +60,8 @@ export interface ProposalStore {
   /** Shown cards older than the TTL are expired the moment anyone looks at them. */
   isExpired(p: Proposal): boolean;
   forTurn(turnId: number): Proposal[];
+  /** The newest proposal a connect job created (handoff mode), if any. */
+  latestForJob(jobId: number): Proposal | undefined;
   /** Done proposals of a kind on a local day (YYYY-MM-DD). */
   doneOn(kind: ProposalKind, day: string): number;
   /** When the last message to this person was marked done, if ever. */
@@ -176,6 +178,10 @@ export function openProposals(db: DatabaseSync, now: () => Date = () => new Date
     },
     forTurn(turnId) {
       return (db.prepare("SELECT * FROM proposals WHERE turn_id = ? ORDER BY id").all(turnId) as unknown as Row[]).map(toProposal);
+    },
+    latestForJob(jobId) {
+      const r = db.prepare("SELECT * FROM proposals WHERE job_id = ? ORDER BY id DESC LIMIT 1").get(jobId) as Row | undefined;
+      return r && toProposal(r);
     },
     doneOn(kind, day) {
       return (db.prepare("SELECT COUNT(*) AS n FROM proposals WHERE kind = ? AND status = 'done' AND done_day = ?").get(kind, day) as { n: number }).n;

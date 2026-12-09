@@ -26,5 +26,21 @@ export default tseslint.config(
       ],
     },
   },
+  {
+    // ADR-0018: the agent side never holds anything that can act on LinkedIn. Only the worker drives the
+    // gateway; the agent, its tools and the proposal service can only create proposals.
+    files: ["src/agent/**/*.ts", "src/tools/**/*.ts", "src/proposals/**/*.ts"],
+    rules: {
+      "@typescript-eslint/no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            { group: ["**/executor/*"], message: "Only the worker uses the LinkedIn gateway (ADR-0018).", allowTypeImports: true },
+            { group: ["**/runner/claude*"], importNames: ["createClaudeRunner", "createClaudeReader", "ACT_TOOLS", "PROBE_TOOLS"], message: "The agent side never gets a browser runner (ADR-0018)." },
+          ],
+        },
+      ],
+    },
+  },
   { files: ["**/*.js"], extends: [tseslint.configs.disableTypeChecked] },
 );

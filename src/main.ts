@@ -21,6 +21,10 @@ import { openDatabase } from "./store/db.js";
 import { openPeopleStore } from "./store/people.js";
 import { openStore } from "./store/store.js";
 import { createWorker, humanDelay } from "./worker/worker.js";
+import { handoffGateway } from "./executor/gateway.js";
+import { renderCard } from "./proposals/cards.js";
+import { createProposalService } from "./proposals/service.js";
+import { openProposals } from "./proposals/store.js";
 
 function main(): void {
   const cfg = loadConfig(process.env);
@@ -36,7 +40,13 @@ function main(): void {
   const store = openStore({ path: cfg.dbPath, db, timeZone: cfg.timeZone });
   const people = openPeopleStore(db);
   const reminders = openReminders(db);
+  const proposals = openProposals(db);
   const abort = new AbortController();
+  // ADR-0018: in handoff mode (the default) nothing drives the browser: no Act, no people search, no sync.
+  const handoff = cfg.linkedinMode === "handoff";
+  const searchCap = handoff ? 0 : cfg.searchCap;
+  const syncCap = handoff ? 0 : cfg.syncCap;
+  console.log(`LINKEDIN_MODE=${cfg.linkedinMode}${handoff ? ": you send everything yourself from a card" : ": the bot clicks in LinkedIn (ADR-0002 risk)"}`);
 
   // Telegram is optional: without its env vars the API and worker still run, with a silent channel.
   const useTelegram = Boolean(process.env.TELEGRAM_BOT_TOKEN) && Boolean(process.env.TELEGRAM_OWNER_CHAT_ID);
@@ -47,6 +57,22 @@ function main(): void {
   const reader = demo ? { sentInvitations: () => Promise.resolve({ ok: true as const, value: { kind: "page" as const, profileUrls: [] } }) } : createClaudeReader();
   const sender = adapter?.sender ?? { send: () => Promise.resolve() };
   const followupDeps = { store, people, reminders, sender, timeZone: cfg.timeZone, followupDays: cfg.followupDays };
+  const proposalService = createProposalService({
+    proposals,
+    people,
+    store,
+    sender,
+    reminders,
+    mode: cfg.linkedinMode,
+    threshold: cfg.threshold,
+    dailyCap: cfg.dailyCap,
+    timeZone: cfg.timeZone,
+    // An invite the owner sent from a connect job's card: remember the meeting, as Act's afterConnect did.
+    onDone: (p) => {
+      const job = p.jobId === null ? undefined : store.getJob(p.jobId);
+      if (job && p.kind === "connect") queueExtract(store, job);
+    },
+  });
   const crm = createCrmChat({
     db,
     store,
@@ -61,7 +87,12 @@ function main(): void {
     sender,
     ownerChatId: tg?.ownerChatId ?? "",
     dailyCap: cfg.dailyCap,
-    searchCap: cfg.searchCap,
+    searchCap,
+    proposals: proposalService,
+    cardsForJob: (job) => {
+      const p = proposals.latestForJob(job.id);
+      return p?.status === "shown" ? renderCard(p) : [];
+    },
     draftNote: async (job, instruction) => {
       const res = await runner.draftNote({
         query: job.query,
@@ -82,7 +113,8 @@ function main(): void {
     delay: demo ? () => new Promise((r) => setTimeout(r, 1500)) : humanDelay,
     threshold: cfg.threshold,
     dailyCap: cfg.dailyCap,
-    searchCap: cfg.searchCap,
+    searchCap,
+    ...(handoff && { gateway: handoffGateway(proposalService) }),
     tasks: {
       extract: createExtractTask({
         db,
@@ -93,8 +125,8 @@ function main(): void {
         timeZone: cfg.timeZone,
         onPromises: reminderHook(reminders, cfg.followupDays),
       }),
-      draft: createDraftTask({ ...followupDeps, runner }),
-      sync: createSyncTask({ store, people, reader, sender, syncCap: cfg.syncCap, delay: demo ? () => Promise.resolve() : humanDelay, timeZone: cfg.timeZone }),
+      draft: createDraftTask({ ...followupDeps, runner, ...(handoff && { proposals: proposalService }) }),
+      sync: createSyncTask({ store, people, reader, sender, syncCap, delay: demo ? () => Promise.resolve() : humanDelay, timeZone: cfg.timeZone }),
     },
     afterConnect: (job) => {
       queueExtract(store, job);
@@ -130,7 +162,7 @@ function main(): void {
     chores: [
       digestChore(followupDeps),
       staleChore({ store, people, sender }),
-      syncChore({ store, people, syncCap: cfg.syncCap, timeZone: cfg.timeZone }),
+      syncChore({ store, people, syncCap, timeZone: cfg.timeZone }),
       { name: "weekly_summary", hourLocal: 9, weekday: 1, proactive: true, run: () => channel.sendWeeklySummary() },
     ],
   });

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { CrmChat } from "../channel/channel.js";
 import type { Button, Reply, Sender } from "../channel/types.js";
+import type { ProposalService } from "../proposals/service.js";
 import type { Runner } from "../runner/types.js";
 import type { Chore } from "../schedule/scheduler.js";
 import type { PeopleStore, Person } from "../store/people.js";
@@ -109,7 +110,13 @@ export function digestChore(deps: FollowupDeps, hourLocal = 9): Chore {
 const DraftPayload = z.object({ reminderId: z.number().int().positive() });
 
 /** The `draft` job handler: one no-tools Claude call using only this person's notes. Shows, never sends. */
-export function createDraftTask(deps: FollowupDeps & { runner: Pick<Runner, "draftFollowUp"> }): TaskHandler {
+export function createDraftTask(
+  deps: FollowupDeps & {
+    runner: Pick<Runner, "draftFollowUp">;
+    /** Handoff cards (ADR-0018): when given, the draft becomes a message card with Copy, Open profile and Done. */
+    proposals?: Pick<ProposalService, "proposeAndShow">;
+  },
+): TaskHandler {
   return async (job) => {
     let payload: unknown;
     try {
@@ -128,6 +135,20 @@ export function createDraftTask(deps: FollowupDeps & { runner: Pick<Runner, "dra
       // A missing draft is only an inconvenience: say so once instead of retrying behind the owner's back.
       await deps.sender.send(plain(t.draftFailed));
       return res.failure === "auth_expired" ? { ok: false, failure: "auth_expired" } : { ok: true };
+    }
+    if (deps.proposals) {
+      // Policy checks it (1st degree, 7-day rule, no links the notes don't have); Done also closes the reminder.
+      await deps.proposals.proposeAndShow({
+        kind: "message",
+        text: res.value,
+        purpose: "professional_followup",
+        personId: r.personId,
+        personName: r.personName,
+        reminderId: r.id,
+        lang: job.lang,
+        ownerText: notes.join("\n"),
+      });
+      return { ok: true };
     }
     // The link button only ever points at a canonical linkedin.com profile, never at a URL from Claude.
     const profile = r.linkedinUrl ? canonicalUrl(r.linkedinUrl) : null;

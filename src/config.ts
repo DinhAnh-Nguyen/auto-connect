@@ -20,6 +20,8 @@ const Schema = z.object({
   QUIET_END: z.coerce.number().int().min(0).max(23).default(8),
   // Read-only views of LinkedIn's Sent invitations page per day (ADR-0016). Off until the C12 spike is done.
   SYNC_CAP: z.coerce.number().int().min(0).max(1).default(0),
+  // ADR-0018: handoff = the bot prepares, the owner clicks in LinkedIn (default). browser = the bot clicks (ADR-0002 risk).
+  LINKEDIN_MODE: z.enum(["handoff", "browser"]).default("handoff"),
 });
 
 export interface AppConfig {
@@ -41,6 +43,8 @@ export interface AppConfig {
   quietEnd: number;
   /** 0 turns acceptance sync off; at most 1 read of the Sent invitations page a day. */
   syncCap: number;
+  /** Who touches LinkedIn: the owner from a card (handoff) or the bot's browser (browser). */
+  linkedinMode: "handoff" | "browser";
 }
 
 export function loadConfig(env: Env): AppConfig {
@@ -59,5 +63,6 @@ export function loadConfig(env: Env): AppConfig {
     quietStart: vars.QUIET_START,
     quietEnd: vars.QUIET_END,
     syncCap: vars.SYNC_CAP,
+    linkedinMode: vars.LINKEDIN_MODE,
   };
 }

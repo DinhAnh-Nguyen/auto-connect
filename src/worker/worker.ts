@@ -1,5 +1,6 @@
 import type { Candidate, ScoredCandidate } from "../resolve/index.js";
 import { decide, parseResolveOutput } from "../resolve/index.js";
+import { browserGateway, type LinkedInGateway } from "../executor/gateway.js";
 import type { ActOutcome, Reporter, Runner, RunnerFailure } from "../runner/types.js";
 import { canonicalOrSelf } from "../crm/url.js";
 import type { Job, JobKind, JobStatus, Store } from "../store/store.js";
@@ -32,6 +33,11 @@ export interface WorkerDeps {
   tasks?: Partial<Record<TaskKind, TaskHandler>>;
   /** Called once a connect job ends in connected, pending or already_connected (e.g. to queue memory extraction). */
   afterConnect?: (job: Job) => void;
+  /**
+   * Where the LinkedIn action goes (ADR-0018). Handoff turns it into a card for the owner; browser clicks.
+   * Defaults to the browser adapter over `runner.act` with `delay`, which is what the bot did before A4.
+   */
+  gateway?: LinkedInGateway;
   now?: () => Date;
 }
 
@@ -55,6 +61,9 @@ const ACT_STATUS: Record<ActOutcome, JobStatus> = {
   checkpoint: "checkpoint",
 };
 
+/** A policy refusal at handoff time, as the job status the owner already knows how to read. */
+const DENIED_STATUS: Partial<Record<string, JobStatus>> = { cap: "cap_reached", already_connected: "already_connected", already_invited: "pending" };
+
 /** Times one step and logs `job <id> <step> <seconds>s`, so slow steps show up in the log. */
 export async function timed<T>(id: number, step: string, work: () => Promise<T>, log: (line: string) => void = console.log): Promise<T> {
   const start = Date.now();
@@ -67,6 +76,7 @@ export async function timed<T>(id: number, step: string, work: () => Promise<T>,
 
 export function createWorker(deps: WorkerDeps): Worker {
   const { store, runner, reporter, delay, threshold, dailyCap } = deps;
+  const gateway = deps.gateway ?? browserGateway(runner, () => timed(0, "act_delay", delay));
   const searchCap = deps.searchCap ?? 0;
   const now = deps.now ?? (() => new Date());
 
@@ -188,8 +198,16 @@ export function createWorker(deps: WorkerDeps): Worker {
     // No note decided yet (null): ask the owner first. "" means they chose to send without one.
     if (note === null) return finish(id, "needs_note", found ? { ...patch, candidates: found } : patch);
 
-    await timed(id, "act_delay", delay);
-    const acted = await timed(id, "act", () => runner.act({ linkedinUrl: top.linkedinUrl, note: note === "" ? null : note }));
+    const target = { linkedinUrl: top.linkedinUrl, name: top.name, confidence: top.confidence, ownerPicked: found === undefined };
+    const current = store.getJob(id);
+    if (!current) return;
+    const outcome = await timed(id, gateway.mode === "browser" ? "act" : "handoff", () => gateway.connect(current, target, note));
+    if (outcome.kind === "handoff") return finish(id, "handoff", patch);
+    if (outcome.kind === "denied") {
+      console.error(`job ${String(id)} handoff denied: ${outcome.rule}`);
+      return finish(id, DENIED_STATUS[outcome.rule] ?? "error", patch);
+    }
+    const acted = outcome.result;
     if (!acted.ok) return fail(id, acted.failure);
 
     const status = ACT_STATUS[acted.value];

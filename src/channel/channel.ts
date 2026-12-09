@@ -19,6 +19,8 @@ export interface ChannelOptions {
   draftNote?: (job: Job, instruction?: string) => Promise<string | null>;
   /** The follow-up CRM (ADR-0016): recall, notes and their commands. Without it, only connects are possible. */
   crm?: CrmChat;
+  /** The handoff card(s) for a job that ended in `handoff` (ADR-0018). Empty when there is none. */
+  cardsForJob?: (job: Job) => Reply[];
   /** Handoff cards (ADR-0018): their buttons, and the owner's reply after tapping Edit. */
   proposals?: { handleTap(data: string): Promise<boolean>; takeEdit(text: string, lang: Lang): Promise<boolean> };
   now?: () => Date;
@@ -283,7 +285,9 @@ export function createChannel(opts: ChannelOptions): Channel {
     },
 
     async report(job: Job) {
-      await sender.send(renderReply(job, job.lang));
+      const cards = job.status === "handoff" ? (opts.cardsForJob?.(job) ?? []) : [];
+      if (cards.length) for (const card of cards) await sender.send(card);
+      else await sender.send(renderReply(job, job.lang));
       store.markPushed(job.id);
     },
 

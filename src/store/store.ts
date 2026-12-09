@@ -21,7 +21,9 @@ export type JobStatus =
   | "paused"
   | "error"
   /** A background job (extract, draft, sync) that finished; connect jobs never use it. */
-  | "done";
+  | "done"
+  /** Handoff mode (ADR-0018): a card is waiting for the owner to send the invite themselves. */
+  | "handoff";
 
 /**
  * What a job does. Every kind shares the one serial queue (one Chrome profile, paced Claude calls; ADR-0005),

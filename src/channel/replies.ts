@@ -45,6 +45,7 @@ const T = {
     tooLong: (n: number) => `That note is ${String(n)} characters; LinkedIn allows 200. Reply with a shorter one, or tap Draft again.`,
     draftFailed: "I couldn't draft a note right now. Reply with your own, or tap Send without note.",
     connectedTo: (who: string, u: string) => `Done! Invitation sent to ${who}: ${u}`,
+    handoff: (who: string, u: string) => `Ready for you: send ${who} an invite yourself at ${u}`,
     queued: (id: number) => `Queued (#${String(id)}).`,
     connected: (u: string) => `Connected: ${u}`,
     already: (u: string) => `Already connected: ${u}`,
@@ -80,6 +81,7 @@ const T = {
     tooLong: (n: number) => `Cette note fait ${String(n)} caractères ; LinkedIn en autorise 200. Répondez avec une note plus courte, ou touchez Rédiger à nouveau.`,
     draftFailed: "Je n'ai pas pu rédiger de note pour l'instant. Répondez avec la vôtre, ou touchez Envoyer sans note.",
     connectedTo: (who: string, u: string) => `C'est fait ! Invitation envoyée à ${who} : ${u}`,
+    handoff: (who: string, u: string) => `Prêt pour vous : envoyez vous-même une invitation à ${who} sur ${u}`,
     queued: (id: number) => `En file d'attente (#${String(id)}).`,
     connected: (u: string) => `Connecté : ${u}`,
     already: (u: string) => `Déjà connecté : ${u}`,
@@ -190,6 +192,9 @@ export function renderReply(job: Job, lang: Lang): Reply {
       return plain(t.cap);
     case "paused":
       return plain(t.paused);
+    case "handoff":
+      // The channel normally sends the job's handoff card instead; this is the fallback text.
+      return plain(t.handoff(who(job), url));
     case "error":
     case "done":
       return plain(t.error(job.id));

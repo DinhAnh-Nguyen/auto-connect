@@ -107,7 +107,11 @@ export function decide(d: ProposalDraft, f: PolicyFacts): Decision {
       return { ok: true };
     }
     case "message": {
-      if (f.person?.connectionState !== "connected") return deny("not_connected", "Not a 1st-degree connection yet. Invite them first.");
+      // The bot only learns an invite was accepted from an import or the (off by default) sync, so in handoff
+      // mode an invited person may well be connected: the owner will see in LinkedIn. The browser must be sure.
+      const state = f.person?.connectionState ?? "none";
+      const reachable = f.mode === "browser" ? state === "connected" : state === "connected" || state === "invited" || state === "stale";
+      if (!f.person || !reachable) return deny("not_connected", "There's no connection or invite with them yet. Invite them first.");
       const last = f.person.lastMessageAt ? Date.parse(f.person.lastMessageAt) : NaN;
       if (!Number.isNaN(last) && f.now.getTime() - last < MESSAGE_GAP_DAYS * DAY_MS) {
         return deny("recent_message", `A message to them went out less than ${String(MESSAGE_GAP_DAYS)} days ago.`);
