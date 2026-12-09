@@ -11,7 +11,7 @@
 - **Memory:** conversation turns and a running summary in SQLite (not Claude Code session files); facts carry provenance; `/forget` cascades; FTS5 retrieval behind a `Retriever` interface.
 - **Flexibility:** durable **tasks** (state machine, woken by the C10 scheduler) and markdown **playbooks** per scenario.
 - **Concurrency:** a think lane (agent turns, concurrency 2, ordered per conversation) and the existing serial browser lane.
-- **Default mode (to decide):** recommended `handoff` for connects, messages, posts and browser reads. The browser adapter stays in the code, off by default, as the owner's explicit opt-in under ADR-0002.
+- **Default mode (decided by the owner, 2026-12-09):** `handoff` for connects, messages, posts and browser reads. The browser adapter stays in the code, off by default, as the owner's explicit opt-in under ADR-0002.
 
 **Consequences:** The bot handles multi-step scenarios and remembers context across days. Claude can't reach LinkedIn directly, so a prompt injection or bad plan costs at most a rejected draft. With handoff as default, the default install stays within LinkedIn's terms; the cost is 3-4 taps per action instead of 1 and the end of "zero taps" for connects (spec v1 goal), which is why the default is the owner's decision. New tables: `conversations`, `turns`, `tasks`, `proposals`, `actions`, `owner_facts`. Agent turns add Pro usage; the router keeps routine messages off the LLM. To undo: `/agent off`; tables can stay.
 
