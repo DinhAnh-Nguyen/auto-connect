@@ -41,7 +41,7 @@ stateDiagram-v2
 | Nobody confident found | "Which company, school or event?" Your answer retries the search |
 | 2–3 possible people | One button per candidate; pick one, then the card |
 | Already in your CRM as connected | "You're already connected with Jane (since Mar 4)." No card |
-| Today's invite cap reached | "You've hit today's cap (5). I'll keep the card for tomorrow." |
+| Today's invite cap reached (counts invites you marked Done) | "Daily cap reached." Ask again tomorrow |
 | Claude busy or rate-limited | "Taking longer than usual, I'll retry in 15 min." |
 | Claude logged out | Pause notice with how to fix it |
 
