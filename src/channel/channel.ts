@@ -19,6 +19,8 @@ export interface ChannelOptions {
   draftNote?: (job: Job, instruction?: string) => Promise<string | null>;
   /** The follow-up CRM (ADR-0016): recall, notes and their commands. Without it, only connects are possible. */
   crm?: CrmChat;
+  /** Handoff cards (ADR-0018): their buttons, and the owner's reply after tapping Edit. */
+  proposals?: { handleTap(data: string): Promise<boolean>; takeEdit(text: string, lang: Lang): Promise<boolean> };
   now?: () => Date;
 }
 
@@ -189,6 +191,9 @@ export function createChannel(opts: ChannelOptions): Channel {
         await sender.send({ text: HELP[cmdLang], urgent: false, buttons: [] });
         return;
       }
+      // The owner tapped Edit on a card: this message is the new text.
+      if (opts.proposals && (await opts.proposals.takeEdit(query, lang))) return;
+
       const link = PROFILE_URL.exec(query)?.[0];
       const intent = classify(query);
 
@@ -231,6 +236,7 @@ export function createChannel(opts: ChannelOptions): Channel {
 
     async handleTap(tap: Tap) {
       if (tap.chatId !== ownerChatId) return;
+      if (opts.proposals && (await opts.proposals.handleTap(tap.data))) return;
       const ask = /^ask:(connect|lookup)$/.exec(tap.data);
       if (ask) {
         const pending = readAsk();

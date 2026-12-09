@@ -203,6 +203,37 @@ export const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    version: 6,
+    description: "proposals: every external action the agent or a flow prepares, waiting on the owner (ADR-0018)",
+    up: (db) => {
+      db.exec(`
+        CREATE TABLE proposals (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          kind TEXT NOT NULL CHECK (kind IN ('connect', 'message', 'post')),
+          status TEXT NOT NULL CHECK (status IN ('shown', 'approved', 'executing', 'done', 'failed', 'unknown', 'skipped', 'expired', 'superseded')),
+          person_id INTEGER REFERENCES people (id) ON DELETE CASCADE,
+          person_name TEXT,
+          linkedin_url TEXT,
+          text TEXT NOT NULL,
+          purpose TEXT NOT NULL,
+          payload_hash TEXT NOT NULL,
+          confidence REAL,
+          owner_picked INTEGER NOT NULL DEFAULT 0,
+          lang TEXT NOT NULL DEFAULT 'en',
+          turn_id INTEGER,
+          job_id INTEGER,
+          reminder_id INTEGER REFERENCES reminders (id) ON DELETE SET NULL,
+          replaces_id INTEGER REFERENCES proposals (id),
+          created_at TEXT NOT NULL,
+          decided_at TEXT,
+          done_day TEXT
+        );
+        CREATE INDEX proposals_status ON proposals (status, kind, done_day);
+        CREATE INDEX proposals_person ON proposals (person_id, kind, status);
+      `);
+    },
+  },
 ];
 
 export function schemaVersion(db: DatabaseSync): number {

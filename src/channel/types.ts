@@ -9,6 +9,8 @@ export interface Button {
   data: string;
   /** Makes it a link button instead: opens this https URL, no callback (e.g. "Open profile"). */
   url?: string;
+  /** Makes it a copy button instead: one tap puts this text on the clipboard (Telegram copy_text, ≤ 256 chars). */
+  copy?: string;
 }
 
 export interface Reply {
