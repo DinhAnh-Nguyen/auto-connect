@@ -2,10 +2,13 @@
  * How an agent turn starts `claude -p` (ADR-0018, A0). Kept apart from runner/claude.ts so the exact
  * flags that close the tool set are in one place and pinned by a test.
  */
+import { execFile } from "node:child_process";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { CLAUDE_TIMEOUT_MS, claudeBin, claudeEnv, claudeModel, failureFromOutput, REPO_DIR } from "../runner/claude.js";
+import type { RunnerResult } from "../runner/types.js";
 
 /** The MCP server name Claude sees; its tools appear as mcp__ac__<tool>. */
 export const AGENT_SERVER = "ac";
@@ -73,4 +76,47 @@ export function writeMcpConfig(bridgeUrl: string, token: string): { path: string
     // Windows ignores POSIX modes; the temp folder is already per-user there.
   }
   return { path, cleanup: () => { rmSync(dir, { recursive: true, force: true }); } };
+}
+
+export interface AgentInvocation {
+  prompt: string;
+  mcpConfigPath: string;
+  web: boolean;
+}
+
+/**
+ * Runs one agent turn's `claude -p` and returns its final text. Failures are classified like the runner's
+ * (timeout, rate limit, logged out) so the worker backs off or pauses the same way.
+ */
+export function invokeClaude(inv: AgentInvocation, timeoutMs: number = CLAUDE_TIMEOUT_MS): Promise<RunnerResult<string>> {
+  return new Promise((resolve) => {
+    const child = execFile(
+      claudeBin(),
+      agentArgs({ ...inv, model: claudeModel() }),
+      { cwd: REPO_DIR, env: claudeEnv(), timeout: timeoutMs, maxBuffer: 10 * 1024 * 1024, windowsHide: true },
+      (err, stdout, stderr) => {
+        if (err && "killed" in err && err.killed) {
+          resolve({ ok: false, failure: "timeout" });
+          return;
+        }
+        let result = "";
+        let isError = Boolean(err);
+        try {
+          const parsed = JSON.parse(stdout) as { result?: unknown; is_error?: unknown };
+          result = typeof parsed.result === "string" ? parsed.result : "";
+          isError = isError || parsed.is_error === true;
+        } catch {
+          isError = true;
+        }
+        if (isError) {
+          console.error("agent claude -p failed:", err?.message ?? "", stderr.slice(0, 500), result.slice(0, 500));
+          resolve({ ok: false, failure: failureFromOutput(`${result}\n${stderr}\n${stdout}`) });
+          return;
+        }
+        resolve({ ok: true, value: result });
+      },
+    );
+    // claude -p otherwise waits about 3 s for piped stdin; the prompt is in the arguments.
+    child.stdin?.end();
+  });
 }

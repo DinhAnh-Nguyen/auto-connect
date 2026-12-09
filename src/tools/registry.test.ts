@@ -7,7 +7,7 @@ import { createBridge } from "./bridge.js";
 import { peopleTools } from "./people-tools.js";
 import { createRegistry, defineTool, registryHost, ToolError, type ToolContext } from "./registry.js";
 
-const ctx: ToolContext = { turnId: 1, lang: "en", now: new Date("2026-12-09T12:00:00Z") };
+const ctx: ToolContext = { turnId: 1, lang: "en", now: new Date("2026-12-09T12:00:00Z"), ownerText: "" };
 
 const echo = defineTool({
   name: "echo",

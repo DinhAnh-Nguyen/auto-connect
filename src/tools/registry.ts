@@ -24,6 +24,8 @@ export interface ToolContext {
   turnId: number;
   lang: Lang;
   now: Date;
+  /** The owner's own words in this turn and the recent conversation: links and emails in a draft must come from here. */
+  ownerText: string;
 }
 
 export interface Tool<S extends z.ZodType = z.ZodType> {

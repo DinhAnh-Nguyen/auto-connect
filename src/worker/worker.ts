@@ -267,6 +267,7 @@ export function createWorker(deps: WorkerDeps): Worker {
       case "extract":
       case "draft":
       case "sync":
+      case "agent":
         return runTask(job, job.kind);
       default: {
         // Exhaustive: adding a JobKind without a branch here is a compile error.

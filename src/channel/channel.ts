@@ -21,6 +21,14 @@ export interface ChannelOptions {
   crm?: CrmChat;
   /** The handoff card(s) for a job that ended in `handoff` (ADR-0018). Empty when there is none. */
   cardsForJob?: (job: Job) => Reply[];
+  /** The conversational agent (ADR-0018): open-ended messages, /agent, /ask, and its quick-answer buttons. */
+  agent?: {
+    enabled(): boolean;
+    followsAgent(chatId: string): boolean;
+    start(text: string, lang: Lang, chatId: string, updateKey: string): Promise<void>;
+    handleCommand(name: string, args: string, lang: Lang, chatId: string, messageId: string): Promise<boolean>;
+    handleTap(data: string, chatId: string): Promise<boolean>;
+  };
   /** Handoff cards (ADR-0018): their buttons, and the owner's reply after tapping Edit. */
   proposals?: { handleTap(data: string): Promise<boolean>; takeEdit(text: string, lang: Lang): Promise<boolean> };
   now?: () => Date;
@@ -66,6 +74,12 @@ const FRENCH = /(^|\s)(connecte[rz]?|avec|bonjour|salut|merci|svp|s'il|rencontr\
 /** A message that starts like a new request is never taken as the answer to an open question. */
 const NEW_REQUEST = /^\W*(?:(?:hi|hey|hello|bonjour|salut)\b\W*)?(?:(?:could|can|would) you\s+|please\s+)?(?:connect me (?:with|to)|add|find|connecte[rz]?-moi avec|ajoute|trouve)\b/i;
 
+/**
+ * Several people joined in one request ("Jane from Shopify and Raj", "Ana, Kevin et Mei"): the fixed connect
+ * flow handles one person, so these go to the agent.
+ */
+const MULTI_PERSON = /\p{Lu}[\p{L}'’-]*\s*(?:,\s*\p{Lu}[\p{L}'’-]*\s*)*(?:\band\b|&|\bet\b)\s+\p{Lu}/u;
+
 /** A reply to the note question that asks for a change rather than giving the note itself. */
 const NOTE_INSTRUCTION =
   /^\W*(?:instead|rather|make it|change|rewrite|redo|shorter|longer|more |less |add |remove |mention|don'?t |just say|say |use |plutôt|au lieu|rends|réécris|plus court|dis )/i;
@@ -83,8 +97,8 @@ const USAGE: Record<Lang, string> = {
 };
 
 const HELP: Record<Lang, string> = {
-  en: "Send me a request and I'll connect you on LinkedIn. Examples:\n- Connect me with Jane Doe, a SAIT student I met at a hackathon\n- Add https://www.linkedin.com/in/jane-doe\n\nI also remember who you met:\n- /who Raj (or ask \"what did I talk about with Raj?\")\n- /note Jane Doe: loves Rust\n- /met Toronto JS, and /event Toronto JS while you're there\n- /followups lists what you promised; /followups off|on\n- Send LinkedIn's Connections.csv as a file to import your network.\n\nCommands: /status shows the queue, /resume restarts it after a pause.",
-  fr: "Envoyez-moi une demande et je vous connecte sur LinkedIn. Exemples :\n- Connecte-moi avec Jane Doe, étudiante au SAIT rencontrée à un hackathon\n- Ajoute https://www.linkedin.com/in/jane-doe\n\nJe retiens aussi qui vous avez rencontré :\n- /qui Raj (ou demandez « qu'est-ce que j'ai dit à Raj ? »)\n- /note Jane Doe : aime Rust\n- /met Toronto JS, et /event Toronto JS pendant l'événement\n- /suivis liste vos promesses ; /suivis off|on\n- Envoyez le Connections.csv de LinkedIn comme fichier pour importer votre réseau.\n\nCommandes : /status montre la file, /resume la relance après une pause.",
+  en: "Send me a request and I'll connect you on LinkedIn. Examples:\n- Connect me with Jane Doe, a SAIT student I met at a hackathon\n- Add https://www.linkedin.com/in/jane-doe\n\nI also remember who you met:\n- /who Raj (or ask \"what did I talk about with Raj?\")\n- /note Jane Doe: loves Rust\n- /met Toronto JS, and /event Toronto JS while you're there\n- /followups lists what you promised; /followups off|on\n- Send LinkedIn's Connections.csv as a file to import your network.\n\nOr just talk to me: \"met Jane from Shopify and Raj at Toronto JS\", \"who should I catch up with before the hackathon?\", \"write a post about the hackathon\". I prepare invites, messages and posts as cards; you send them yourself in LinkedIn and tap Done. /ask forces a question to me; /agent off|on.\n\nCommands: /status shows the queue, /resume restarts it after a pause.",
+  fr: "Envoyez-moi une demande et je vous connecte sur LinkedIn. Exemples :\n- Connecte-moi avec Jane Doe, étudiante au SAIT rencontrée à un hackathon\n- Ajoute https://www.linkedin.com/in/jane-doe\n\nJe retiens aussi qui vous avez rencontré :\n- /qui Raj (ou demandez « qu'est-ce que j'ai dit à Raj ? »)\n- /note Jane Doe : aime Rust\n- /met Toronto JS, et /event Toronto JS pendant l'événement\n- /suivis liste vos promesses ; /suivis off|on\n- Envoyez le Connections.csv de LinkedIn comme fichier pour importer votre réseau.\n\nOu parlez-moi simplement : « j'ai rencontré Jane de Shopify et Raj à Toronto JS », « qui revoir avant le hackathon ? ». Je prépare invitations, messages et publications sous forme de cartes ; vous les envoyez vous-même sur LinkedIn puis touchez Fait. /ask me pose une question directement ; /agent off|on.\n\nCommandes : /status montre la file, /resume la relance après une pause.",
 };
 
 const NOT_PAUSED: Record<Lang, string> = { en: "The queue wasn't paused.", fr: "La file n'était pas en pause." };
@@ -188,6 +202,7 @@ export function createChannel(opts: ChannelOptions): Channel {
           await runCommand(name, cmdLang);
           return;
         }
+        if (opts.agent && (await opts.agent.handleCommand(name, args, detectLang(args) === "fr" ? "fr" : cmdLang, msg.chatId, msg.messageId))) return;
         // CRM commands take their language from the text when there is some, else from the last request.
         if (opts.crm && (await opts.crm.handleCommand(name, args, detectLang(args) === "fr" ? "fr" : cmdLang))) return;
         await sender.send({ text: HELP[cmdLang], urgent: false, buttons: [] });
@@ -219,6 +234,19 @@ export function createChannel(opts: ChannelOptions): Channel {
         return;
       }
 
+      // ADR-0018: the agent takes what the fixed flows can't: several people at once, open-ended asks, and
+      // short follow-ups to its own last reply. Clear commands keep their instant, free paths.
+      const agent = opts.agent?.enabled() ? opts.agent : undefined;
+      if (agent) {
+        const words = query.split(/\s+/).length;
+        const multi = (intent === "connect" || intent === "unknown") && MULTI_PERSON.test(query);
+        const open = intent === "unknown" && (words >= MIN_WORDS || agent.followsAgent(msg.chatId));
+        if (multi || open) {
+          await agent.start(query, lang, msg.chatId, `chat:${msg.chatId}:${msg.messageId}`);
+          return;
+        }
+      }
+
       if (intent === "connect") {
         await startConnect(query, lang, msg.chatId, msg.messageId);
         return;
@@ -239,6 +267,7 @@ export function createChannel(opts: ChannelOptions): Channel {
     async handleTap(tap: Tap) {
       if (tap.chatId !== ownerChatId) return;
       if (opts.proposals && (await opts.proposals.handleTap(tap.data))) return;
+      if (opts.agent && (await opts.agent.handleTap(tap.data, tap.chatId))) return;
       const ask = /^ask:(connect|lookup)$/.exec(tap.data);
       if (ask) {
         const pending = readAsk();

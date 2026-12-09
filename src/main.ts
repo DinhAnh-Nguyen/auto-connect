@@ -25,6 +25,12 @@ import { handoffGateway } from "./executor/gateway.js";
 import { renderCard } from "./proposals/cards.js";
 import { createProposalService } from "./proposals/service.js";
 import { openProposals } from "./proposals/store.js";
+import { invokeClaude } from "./agent/claude-agent.js";
+import { openConversations } from "./agent/conversations.js";
+import { createAgent } from "./agent/turn.js";
+import { peopleTools } from "./tools/people-tools.js";
+import { proposeTools } from "./tools/propose-tools.js";
+import { createRegistry } from "./tools/registry.js";
 
 function main(): void {
   const cfg = loadConfig(process.env);
@@ -73,6 +79,21 @@ function main(): void {
       if (job && p.kind === "connect") queueExtract(store, job);
     },
   });
+  // ADR-0018: the conversational agent. It reads the CRM and proposes cards; it never touches LinkedIn.
+  // Off in DEMO_MODE, which never starts Claude.
+  const agent = demo
+    ? undefined
+    : createAgent({
+        store,
+        people,
+        proposals,
+        proposalService,
+        conversations: openConversations(db),
+        registry: createRegistry([...peopleTools(people), ...proposeTools(proposalService)]),
+        sender,
+        timeZone: cfg.timeZone,
+        invoke: (inv) => invokeClaude(inv),
+      });
   const crm = createCrmChat({
     db,
     store,
@@ -89,6 +110,7 @@ function main(): void {
     dailyCap: cfg.dailyCap,
     searchCap,
     proposals: proposalService,
+    ...(agent && { agent }),
     cardsForJob: (job) => {
       const p = proposals.latestForJob(job.id);
       return p?.status === "shown" ? renderCard(p) : [];
@@ -126,6 +148,7 @@ function main(): void {
         onPromises: reminderHook(reminders, cfg.followupDays),
       }),
       draft: createDraftTask({ ...followupDeps, runner, ...(handoff && { proposals: proposalService }) }),
+      ...(agent && { agent: agent.task }),
       sync: createSyncTask({ store, people, reader, sender, syncCap, delay: demo ? () => Promise.resolve() : humanDelay, timeZone: cfg.timeZone }),
     },
     afterConnect: (job) => {
@@ -174,6 +197,7 @@ function main(): void {
   const stop = (): void => {
     abort.abort();
     clearInterval(tick);
+    void agent?.bridge.close();
     server.close();
     store.close();
     process.exit(0);

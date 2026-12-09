@@ -29,7 +29,7 @@ export type JobStatus =
  * What a job does. Every kind shares the one serial queue (one Chrome profile, paced Claude calls; ADR-0005),
  * but only `connect` counts against the daily cap, the weekly summary and the queue ETA.
  */
-export type JobKind = "connect" | "extract" | "draft" | "sync";
+export type JobKind = "connect" | "extract" | "draft" | "sync" | "agent";
 
 export interface Job {
   id: number;
