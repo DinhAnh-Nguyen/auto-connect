@@ -48,3 +48,15 @@ _Fill in while running `spike-runbook.md`. Facts only; mark guesses as guesses._
 - Whether an invite the other person ignored stays on the list (if it disappears, "missing" means "accepted or ignored"):
 
 Until this is filled in, keep SYNC_CAP=0.
+
+## A0: closed tool set for agent turns (2026-12-09)
+
+Goal: a `claude -p` agent turn sees only our MCP tools (plus WebSearch/WebFetch when the turn allows them), calls them through the bridge, and a wrong token is refused.
+
+Flags (pinned in `src/agent/mcp-bridge.test.ts`): `--tools ""` (or `"WebSearch,WebFetch"`) removes every other built-in tool; `--strict-mcp-config --mcp-config <per-turn file>` loads only our server; `--allowedTools mcp__ac__*` auto-approves it; `--no-session-persistence` keeps no session files; `--disable-slash-commands`. Checked against `claude --help` on Claude Code 2.1.341.
+
+What is proven in CI without Claude: the real stdio proxy (`src/agent/mcp-server.ts`, started exactly as the per-turn config starts it) handshakes, lists and calls a tool through the bridge; wrong, expired and revoked tokens are refused; a turn stops after 12 calls.
+
+**Still to run on the owner's laptop** (needs a signed-in Claude): `npm run agent:spike`. It makes one small haiku call and prints three OK/FAIL lines: wrong token refused, ping called through the bridge, no tools besides ours. Record the result here.
+
+Gotcha: `claude -p` waits about 3 s for piped stdin when started from Node; the turn runner closes stdin at once.

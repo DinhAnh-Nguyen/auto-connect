@@ -17,7 +17,8 @@
     "lint": "eslint .",
     "test": "vitest run",
     "check": "node scripts/check-lockfile.js && npm run typecheck && npm run lint && npm test",
-    "prepare": "simple-git-hooks"
+    "prepare": "simple-git-hooks",
+    "agent:spike": "tsx --env-file-if-exists=.env src/agent/spike.ts"
   },
   "repository": {
     "type": "git",
