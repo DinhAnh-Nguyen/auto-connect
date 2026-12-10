@@ -13,8 +13,6 @@ import { createDemoRunner } from "./runner/demo.js";
 import { openStore } from "./store/store.js";
 import { createWorker, humanDelay } from "./worker/worker.js";
 
-const WEEK_MS = 7 * 24 * 60 * 60_000;
-
 function main(): void {
   const cfg = loadConfig(process.env);
   // DEMO_MODE=1: fake runner and a separate demo database, for recording a demo. Nothing reaches LinkedIn.
@@ -25,6 +23,8 @@ function main(): void {
   }
   if (cfg.dbPath !== ":memory:") mkdirSync(dirname(cfg.dbPath), { recursive: true });
   const store = openStore({ path: cfg.dbPath, timeZone: cfg.timeZone });
+  // A crash mid-step: message sends become "unknown" (never retried), everything else runs again.
+  const lost = store.recoverRunning();
   const abort = new AbortController();
 
   // Telegram is optional: without its env vars the API and worker still run, with a silent channel.
@@ -37,7 +37,17 @@ function main(): void {
     sender: adapter?.sender ?? { send: () => Promise.resolve() },
     ownerChatId: tg?.ownerChatId ?? "",
     dailyCap: cfg.dailyCap,
+    messageCap: cfg.messageCap,
     searchCap: cfg.searchCap,
+    draftMessage: async (job, previous, instruction) => {
+      const res = await runner.draftMessage({
+        query: job.query,
+        ...chosenPerson(job),
+        summary: job.result,
+        ...(instruction !== undefined && { instruction, previous }),
+      });
+      return res.ok ? res.value : null;
+    },
     draftNote: async (job, instruction) => {
       const res = await runner.draftNote({
         query: job.query,
@@ -58,8 +68,10 @@ function main(): void {
     delay: demo ? () => new Promise((r) => setTimeout(r, 1500)) : humanDelay,
     threshold: cfg.threshold,
     dailyCap: cfg.dailyCap,
+    messageCap: cfg.messageCap,
     searchCap: cfg.searchCap,
   });
+  for (const job of lost) void channel.report(job);
 
   const server = createServer(createApiHandler({ store, authToken: cfg.authToken }));
   server.listen(cfg.port, cfg.host, () => {
@@ -72,6 +84,7 @@ function main(): void {
     working = true;
     worker
       .runUntilIdle()
+      .then(() => channel.sweepSessions())
       .catch((e: unknown) => {
         console.error("worker error", e);
       })
@@ -80,12 +93,6 @@ function main(): void {
       });
   }, cfg.pollIntervalMs);
 
-  const summary = setInterval(() => {
-    channel.sendWeeklySummary().catch((e: unknown) => {
-      console.error("weekly summary failed", e);
-    });
-  }, WEEK_MS);
-
   if (adapter) {
     void adapter.run({ onMessage: (m) => channel.handleMessage(m), onTap: (t) => channel.handleTap(t) }, abort.signal);
   }
@@ -93,7 +100,6 @@ function main(): void {
   const stop = (): void => {
     abort.abort();
     clearInterval(tick);
-    clearInterval(summary);
     server.close();
     store.close();
     process.exit(0);

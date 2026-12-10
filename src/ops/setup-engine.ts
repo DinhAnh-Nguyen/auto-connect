@@ -11,7 +11,7 @@ import {
   type LoginState,
   type StepResult,
 } from "./engine.js";
-import { DEFAULT_DAILY_CAP, DEFAULT_SEARCH_CAP } from "../config.js";
+import { DEFAULT_DAILY_CAP, DEFAULT_MESSAGE_CAP, DEFAULT_SEARCH_CAP } from "../config.js";
 import { inRepo, registerAutostart, startBot, type ServiceDeps } from "./service.js";
 
 /** Deps for setup: the doctor deps plus a file system, prompts, a clock sleeper and the LinkedIn login window. */
@@ -160,6 +160,7 @@ export async function runSetup(deps: SetupDeps, opts: SetupOptions): Promise<Ste
   const have = parseEnv(envText);
   if (!have.DAILY_CAP) envText = setVar(envText, "DAILY_CAP", String(DEFAULT_DAILY_CAP));
   if (!have.SEARCH_CAP) envText = setVar(envText, "SEARCH_CAP", String(DEFAULT_SEARCH_CAP));
+  if (!have.MESSAGE_CAP) envText = setVar(envText, "MESSAGE_CAP", String(DEFAULT_MESSAGE_CAP));
   if (envText !== existing) await deps.fs.write(envPath, envText);
 
   // Owner chat id.

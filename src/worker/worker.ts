@@ -13,7 +13,10 @@ export interface WorkerDeps {
   /** Waits the random pre-Act delay (5-15 s in prod, instant in tests). */
   delay: () => Promise<void>;
   threshold: number;
+  /** Max invites the bot sends itself per day. */
   dailyCap: number;
+  /** Max follow-up messages the bot sends itself per day. */
+  messageCap?: number;
   /** Max LinkedIn people searches per day, run alongside web Resolve (ADR-0012, ADR-0013). 0 or unset turns it off. */
   searchCap?: number;
   now?: () => Date;
@@ -52,6 +55,8 @@ export async function timed<T>(id: number, step: string, work: () => Promise<T>,
 export function createWorker(deps: WorkerDeps): Worker {
   const { store, runner, reporter, delay, threshold, dailyCap } = deps;
   const searchCap = deps.searchCap ?? 0;
+  const messageCap = deps.messageCap ?? 0;
+  const canRead = (): boolean => store.linkedinReadsToday() < searchCap;
   const now = deps.now ?? (() => new Date());
 
   const finish = async (id: number, status: JobStatus, patch?: Parameters<Store["setStatus"]>[2]): Promise<void> => {
@@ -91,13 +96,15 @@ export function createWorker(deps: WorkerDeps): Worker {
   const runJob = async (job: Job): Promise<void> => {
     const { id, query, note } = job;
     store.setStatus(id, "running");
+    if (job.kind === "message") return sendMessage(job);
+    if (job.kind === "summary") return summarize(job);
     if (job.linkedinUrl !== null) {
       // Confirmed by the owner: skip Resolve, keep dedupe, cap, delay and checkpoint.
       const name = job.candidates?.find((c) => c.linkedinUrl === job.linkedinUrl)?.name;
       return act(id, note, { linkedinUrl: job.linkedinUrl, name: name ?? null, confidence: job.confidence ?? 1 });
     }
     // Web Resolve and the capped LinkedIn search run at the same time, to keep a request near 90 s (ADR-0013).
-    const searching = store.searchesToday() < searchCap;
+    const searching = canRead();
     if (searching) store.recordSearch(id);
     const [resolved, searched] = await Promise.all([
       timed(id, "resolve", () => runner.resolve({ query, note })),
@@ -158,10 +165,42 @@ export function createWorker(deps: WorkerDeps): Worker {
   ): Promise<void> => {
     const patch = { confidence: top.confidence, linkedinUrl: top.linkedinUrl };
     const met = store.findMet(top.linkedinUrl);
+    const withCandidates = found ? { ...patch, candidates: found } : patch;
+
+    // First pass (no note decided yet): check the connection before asking about a note.
+    if (note === null) {
+      if (met?.status === "already_connected") return finish(id, "already_connected", patch);
+      if (canRead()) {
+        store.recordProfileRead();
+        await timed(id, "read_delay", delay);
+        const read = await timed(id, "read", () => runner.readProfile({ linkedinUrl: top.linkedinUrl }));
+        if (!read.ok && (read.failure === "auth_expired" || read.failure === "rate_limit")) return fail(id, read.failure);
+        if (read.ok && read.value.kind === "checkpoint") {
+          store.pause("linkedin checkpoint");
+          return finish(id, "checkpoint", patch);
+        }
+        if (read.ok && read.value.kind === "profile") {
+          const { relation, summary } = read.value;
+          const seen = { ...withCandidates, ...(summary && { result: summary }) };
+          if (relation === "connected") {
+            store.recordMet({ linkedinUrl: top.linkedinUrl, name: top.name, jobId: id, status: "already_connected" });
+            return finish(id, "already_connected", seen);
+          }
+          if (relation === "pending") return finish(id, "pending", seen);
+          return finish(id, "needs_note", seen);
+        }
+        // A read that timed out: ask about the note anyway; Act still sees the truth before clicking.
+      } else if (met) {
+        return finish(id, met.status, patch);
+      }
+      return finish(id, "needs_note", withCandidates);
+    }
+
+    // Second pass: the owner chose the note. Dedupe first: someone already invited or connected is never clicked again.
     if (met) return finish(id, met.status, patch);
+    // The owner chose the note. The cap is checked right before the click, on the serial queue,
+    // so two jobs can never both see "one left". Over the cap, the owner gets the invite to send by hand.
     if (store.capUsedToday() >= dailyCap) return finish(id, "cap_reached", patch);
-    // No note decided yet (null): ask the owner first. "" means they chose to send without one.
-    if (note === null) return finish(id, "needs_note", found ? { ...patch, candidates: found } : patch);
 
     await timed(id, "act_delay", delay);
     const acted = await timed(id, "act", () => runner.act({ linkedinUrl: top.linkedinUrl, note: note === "" ? null : note }));
@@ -174,6 +213,41 @@ export function createWorker(deps: WorkerDeps): Worker {
       store.recordMet({ linkedinUrl: top.linkedinUrl, name: top.name, jobId: id, status });
     }
     return finish(id, status, patch);
+  };
+
+  /** A follow-up message the owner approved with Send. Never retried: a failed send may still have gone out. */
+  const sendMessage = async (job: Job): Promise<void> => {
+    const { id, linkedinUrl, note: text } = job;
+    if (!linkedinUrl || !text) return finish(id, "error");
+    if (store.messagesToday() >= messageCap) return finish(id, "cap_reached");
+    await timed(id, "send_delay", delay);
+    const res = await timed(id, "send", () => runner.sendMessage({ linkedinUrl, text }));
+    if (!res.ok) {
+      // A logged-out Claude never opened the browser, so that one is safe to hold and retry after /login.
+      if (res.failure === "auth_expired") return fail(id, res.failure);
+      return finish(id, "unknown");
+    }
+    if (res.value === "checkpoint") {
+      store.pause("linkedin checkpoint");
+      return finish(id, "checkpoint");
+    }
+    return finish(id, res.value === "sent" ? "sent" : "not_connected");
+  };
+
+  /** Summarize profile when the connection check didn't keep a summary (read cap or a failed read). */
+  const summarize = async (job: Job): Promise<void> => {
+    const { id, linkedinUrl } = job;
+    if (!linkedinUrl) return finish(id, "error");
+    if (!canRead()) return finish(id, "cap_reached");
+    store.recordProfileRead();
+    await timed(id, "read_delay", delay);
+    const read = await timed(id, "read", () => runner.readProfile({ linkedinUrl }));
+    if (!read.ok) return fail(id, read.failure);
+    if (read.value.kind === "checkpoint") {
+      store.pause("linkedin checkpoint");
+      return finish(id, "checkpoint");
+    }
+    return finish(id, "summarized", { result: read.value.summary || "-" });
   };
 
   const runOnce = async (): Promise<boolean> => {

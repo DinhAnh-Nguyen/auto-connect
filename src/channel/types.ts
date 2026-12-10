@@ -5,8 +5,12 @@ export type { Lang } from "../store/store.js";
 
 export interface Button {
   label: string;
-  /** Opaque callback payload returned on tap. */
+  /** Opaque callback payload returned on tap ("" for link and copy buttons). */
   data: string;
+  /** Opens this URL instead of calling back. Only ever a canonical linkedin.com/in/ profile. */
+  url?: string;
+  /** Copies this text to the clipboard on tap (Telegram copy_text, at most 256 characters). */
+  copy?: string;
 }
 
 export interface Reply {
@@ -40,7 +44,8 @@ export interface Channel {
   report(job: Job): Promise<void>;
   /** Tells the owner about a pause or held-back job, with what to do. */
   notice(kind: NoticeKind, job: Job): Promise<void>;
-  sendWeeklySummary(): Promise<void>;
+  /** Ends sessions idle for 5 minutes, with a notice. Called on every worker tick. */
+  sweepSessions(): Promise<void>;
   /** Wired later by the API/worker: runs confirm for the tapped candidate. */
   onConfirm: (jobId: number, linkedinUrl: string) => void | Promise<void>;
 }

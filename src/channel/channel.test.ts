@@ -135,15 +135,13 @@ describe("channel", () => {
     expect(sent[0]?.urgent).toBe(false);
   });
 
-  it("replies in the language persisted on the job, and the summary uses the latest job's language", async () => {
+  it("replies in the language persisted on the job", async () => {
     const { store, sent, channel } = setup();
     await channel.handleMessage(msg("connecte avec Ada"));
     expect(store.getJob(1)?.lang).toBe("fr");
     store.setStatus(1, "error");
     await channel.report(store.getJob(1) as Job);
     expect(sent[1]?.text).toBe(renderReply(store.getJob(1) as Job, "fr").text);
-    await channel.sendWeeklySummary();
-    expect(sent[2]?.text).toContain("Résumé");
   });
 
   it("tapping a candidate runs onConfirm with that candidate's url", async () => {
@@ -168,13 +166,6 @@ describe("channel", () => {
     await channel.handleTap({ chatId: "42", data: "garbage" });
     expect(confirms).toEqual([]);
   });
-
-  it("sends the weekly summary", async () => {
-    const { store, sent, channel } = setup();
-    store.enqueue({ query: "x" });
-    await channel.sendWeeklySummary();
-    expect(sent[0]?.text).toContain("Weekly summary");
-  });
 });
 
 describe("follow-up questions", () => {
@@ -193,18 +184,19 @@ describe("follow-up questions", () => {
   it("the ack reports how many requests are ahead", async () => {
     const { sent, channel } = setup();
     await channel.handleMessage(msg("connect me with Jane Doe from SAIT", "42", "1"));
+    await channel.handleTap({ chatId: "42", data: "end:1" });
     await channel.handleMessage(msg("connect me with Kevin Tran from Shopify", "42", "2"));
-    expect(sent[1]?.text).toBe("On it! Looking for Kevin Tran now. 1 request ahead of yours, so give me about 3 min.");
+    expect(sent.at(-1)?.text).toBe("On it! Looking for Kevin Tran now. 1 request ahead of yours, so give me about 3 min.");
   });
 
   it("asks for a note; a typed note is shown back and only sent after Send this", async () => {
     const { store, sent, channel } = await asked("needs_note");
     expect(sent.at(-1)?.text).toContain("Found Jane Doe (Student at SAIT)");
-    expect(sent.at(-1)?.buttons.map((b) => b.data)).toEqual(["draft:1", "nonote:1"]);
+    expect(sent.at(-1)?.buttons.map((b) => b.data)).toEqual(["draft:1", "nonote:1", "end:1"]);
     await channel.handleMessage(msg("Great meeting you at the hackathon!", "42", "2"));
     expect(store.getJob(1)).toMatchObject({ status: "needs_note", note: null, draftNote: "Great meeting you at the hackathon!" });
     expect(sent.at(-1)?.text).toContain("I'll send this note (35/200)");
-    expect(sent.at(-1)?.buttons.map((b) => b.data)).toEqual(["usedraft:1", "draft:1", "nonote:1"]);
+    expect(sent.at(-1)?.buttons.map((b) => b.data)).toEqual(["usedraft:1", "draft:1", "nonote:1", "end:1"]);
     await channel.handleTap({ chatId: "42", data: "usedraft:1" });
     expect(store.getJob(1)).toMatchObject({ status: "queued", note: "Great meeting you at the hackathon!" });
     expect(sent.at(-1)?.text).toBe("Got it! Sending the invite with your note now.");
@@ -232,11 +224,13 @@ describe("follow-up questions", () => {
     expect(sent.at(-1)?.text).toBe("Thanks! Searching for Jane Doe again with that. About a minute.");
   });
 
-  it("a message that starts like a new request is not taken as an answer", async () => {
-    const { store, channel } = await asked("needs_note");
+  it("a new request during a session is not taken as an answer, and waits for End session", async () => {
+    const { store, sent, channel } = await asked("needs_note");
     await channel.handleMessage(msg("Could you connect me with Kevin Tran from Shopify?", "42", "2"));
     expect(store.getJob(1)?.status).toBe("needs_note");
-    expect(store.getJob(2)?.status).toBe("queued");
+    expect(store.getJob(2)).toBeUndefined();
+    expect(sent.at(-1)?.text).toBe("You're still in a session with Jane Doe. Tap End session first, then send the new request.");
+    expect(sent.at(-1)?.buttons.map((b) => b.data)).toEqual(["end:1"]);
   });
 });
 
@@ -285,7 +279,7 @@ describe("draft a note", () => {
     expect(seen).toHaveLength(1);
     expect(sent.at(-2)?.text).toBe("Drafting a note...");
     expect(sent.at(-1)?.text).toContain("Hi Jane, great meeting you at the hackathon!");
-    expect(sent.at(-1)?.buttons.map((b) => b.data)).toEqual(["usedraft:1", "draft:1", "nonote:1"]);
+    expect(sent.at(-1)?.buttons.map((b) => b.data)).toEqual(["usedraft:1", "draft:1", "nonote:1", "end:1"]);
     expect(store.getJob(1)).toMatchObject({ status: "needs_note", note: null });
 
     await channel.handleTap({ chatId: "42", data: "usedraft:1" });

@@ -1,3 +1,4 @@
+import { runnerStub } from "../runner/testing.js";
 import { describe, expect, it } from "vitest";
 import type { ActOutcome, Reporter, Runner, RunnerResult, SearchOutcome } from "../runner/types.js";
 import { openStore, type Job } from "../store/store.js";
@@ -22,6 +23,7 @@ function setup(opts: { resolve?: RunnerResult<string>[]; act?: RunnerResult<ActO
   const searches = [...(opts.search ?? [])];
   const log = { resolve: 0, act: 0, search: 0, delays: 0, notified: [] as Job[], notices: [] as { kind: string; jobId: number }[] };
   const runner: Runner = {
+    ...runnerStub,
     resolve: () => {
       log.resolve++;
       return Promise.resolve(resolves.shift() ?? { ok: true, value: strong });

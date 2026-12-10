@@ -42,5 +42,23 @@ export function createDemoRunner(stepMs = 4000): Runner {
       await pause();
       return { ok: true, value: "connected" };
     },
+    async readProfile({ linkedinUrl }) {
+      await pause();
+      // Demo: names starting with a-m are already connections, so both flows can be shown.
+      const slug = /\/in\/([^/]+)/.exec(linkedinUrl)?.[1] ?? "";
+      const relation = /^[a-m]/.test(slug) ? "connected" : "none";
+      return { ok: true, value: { kind: "profile", relation, summary: "Software Developer at Example Corp (2 years)\nBefore: intern at Demo Labs\nToronto, Canada\nTalks about TypeScript and hackathons" } };
+    },
+    async draftMessage({ name, instruction }) {
+      await pause();
+      const said = instruction ? /\bsay\s+(.+)$/i.exec(instruction)?.[1] : undefined;
+      if (said) return { ok: true, value: said.trim() };
+      const first = name.split(" ")[0] ?? name;
+      return { ok: true, value: `Hi ${first}, it was great catching up! Here's the repo I mentioned. Let me know what you think.` };
+    },
+    async sendMessage() {
+      await pause();
+      return { ok: true, value: "sent" };
+    },
   };
 }

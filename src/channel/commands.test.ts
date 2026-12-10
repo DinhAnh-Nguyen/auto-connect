@@ -12,7 +12,7 @@ function setup() {
       return Promise.resolve();
     },
   };
-  const channel = createChannel({ store, sender, ownerChatId: "42", dailyCap: 5, searchCap: 15 });
+  const channel = createChannel({ store, sender, ownerChatId: "42", dailyCap: 5, messageCap: 5, searchCap: 15 });
   return { store, sent, channel };
 }
 
@@ -38,7 +38,7 @@ describe("owner commands", () => {
     await channel.handleMessage(msg("Connect me with Jane Doe from SAIT", "42", "1"));
     sent.length = 0;
     await channel.handleMessage(msg("/status", "42", "2"));
-    expect(sent.map((r) => r.text)).toEqual(["Running.\nConnections today: 0/5\nSearches today: 0/15\nQueued: 1"]);
+    expect(sent.map((r) => r.text)).toEqual(["Running.\nInvites today: 0/5\nMessages today: 0/5\nLinkedIn pages read today: 0/15\nQueued: 1"]);
     expect(store.getJob(2)).toBeUndefined();
   });
 
@@ -46,7 +46,7 @@ describe("owner commands", () => {
     const { store, sent, channel } = setup();
     store.pause("checkpoint");
     await channel.handleMessage(msg("/status"));
-    expect(sent[0]?.text).toBe("Paused: checkpoint.\nConnections today: 0/5\nSearches today: 0/15\nQueued: 0");
+    expect(sent[0]?.text).toBe("Paused: checkpoint.\nInvites today: 0/5\nMessages today: 0/5\nLinkedIn pages read today: 0/15\nQueued: 0");
   });
 
   it("/help shows examples in English and French", async () => {
@@ -96,7 +96,7 @@ describe("owner commands", () => {
     store.pause("checkpoint");
     sent.length = 0;
     await channel.handleMessage(msg("/status", "42", "2"));
-    expect(sent[0]?.text).toBe("En pause : checkpoint.\nConnexions aujourd'hui: 0/5\nRecherches aujourd'hui: 0/15\nEn attente: 1");
+    expect(sent[0]?.text).toBe("En pause : checkpoint.\nInvitations aujourd'hui: 0/5\nMessages aujourd'hui: 0/5\nPages LinkedIn lues aujourd'hui: 0/15\nEn attente: 1");
     await channel.handleMessage(msg("/resume", "42", "3"));
     expect(sent[1]?.text).toBe("Reprise. La file tourne à nouveau.");
   });
