@@ -1,16 +1,23 @@
 import { z } from "zod";
 import { parseEnv, type Env } from "./env.js";
+import type { LinkedInMode } from "./policy/policy.js";
 
 /** Safe starting caps. Setup writes these into a new .env, so there is one source. */
 export const DEFAULT_DAILY_CAP = 5;
 export const DEFAULT_SEARCH_CAP = 15;
+/**
+ * Hard ceilings: a typo in .env can't turn the bot into a spammer. 20 a day stays well under LinkedIn's
+ * weekly invite limit; config refuses to start above it.
+ */
+export const MAX_DAILY_CAP = 20;
+export const MAX_SEARCH_CAP = 30;
 
 const Schema = z.object({
   AUTH_TOKEN: z.string().min(16, "must be at least 16 characters"),
   HOST: z.string().min(1).default("127.0.0.1"),
   PORT: z.coerce.number().int().min(1).max(65535).default(8787),
-  DAILY_CAP: z.coerce.number().int().min(0).default(DEFAULT_DAILY_CAP),
-  SEARCH_CAP: z.coerce.number().int().min(0).default(DEFAULT_SEARCH_CAP),
+  DAILY_CAP: z.coerce.number().int().min(0).max(MAX_DAILY_CAP).default(DEFAULT_DAILY_CAP),
+  SEARCH_CAP: z.coerce.number().int().min(0).max(MAX_SEARCH_CAP).default(DEFAULT_SEARCH_CAP),
   CONFIDENCE_THRESHOLD: z.coerce.number().min(0).max(1).default(0.85),
   TIMEZONE: z.string().default("UTC"),
   DB_PATH: z.string().default("data/auto-connect.db"),
@@ -20,8 +27,9 @@ const Schema = z.object({
   QUIET_END: z.coerce.number().int().min(0).max(23).default(8),
   // Read-only views of LinkedIn's Sent invitations page per day (ADR-0016). Off until the C12 spike is done.
   SYNC_CAP: z.coerce.number().int().min(0).max(1).default(0),
-  // ADR-0018: handoff = the bot prepares, the owner clicks in LinkedIn (default). browser = the bot clicks (ADR-0002 risk).
-  LINKEDIN_MODE: z.enum(["handoff", "browser"]).default("handoff"),
+  // ADR-0018: auto = the bot sends invites itself while under DAILY_CAP, then hands the rest over as cards
+  // (default, ADR-0002 risk). handoff = the bot never touches LinkedIn; you send everything from a card.
+  LINKEDIN_MODE: z.enum(["auto", "handoff"]).default("auto"),
 });
 
 export interface AppConfig {
@@ -43,8 +51,8 @@ export interface AppConfig {
   quietEnd: number;
   /** 0 turns acceptance sync off; at most 1 read of the Sent invitations page a day. */
   syncCap: number;
-  /** Who touches LinkedIn: the owner from a card (handoff) or the bot's browser (browser). */
-  linkedinMode: "handoff" | "browser";
+  /** Who touches LinkedIn: the bot while under the cap, then the owner (auto), or only the owner (handoff). */
+  linkedinMode: LinkedInMode;
 }
 
 export function loadConfig(env: Env): AppConfig {

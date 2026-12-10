@@ -47,7 +47,7 @@ function setup(script: Script) {
   const conversations = openConversations(db, now);
   const sent: Reply[] = [];
   const sender: Sender = { send: (r) => { sent.push(r); return Promise.resolve(); } };
-  const proposalService = createProposalService({ proposals, people, store, sender, mode: "handoff", threshold: 0.85, dailyCap: 5, timeZone: "America/Toronto", now });
+  const proposalService = createProposalService({ proposals, people, store, sender, threshold: 0.85, dailyCap: 5, timeZone: "America/Toronto", now });
   const registry = createRegistry([...peopleTools(people), ...proposeTools(proposalService)]);
   const invocations: AgentInvocation[] = [];
   const agent = createAgent({

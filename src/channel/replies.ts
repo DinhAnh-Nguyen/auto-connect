@@ -55,7 +55,8 @@ const T = {
       `I couldn't find ${name ?? "them"} yet. Which company or school are they at, or where did you meet? Just reply here and I'll search again. A LinkedIn profile link works too.`,
     checkpoint:
       "URGENT: LinkedIn showed a checkpoint or captcha. The queue is paused. On the laptop, run `npm run setup` (it opens LinkedIn in the bot's own window), solve the check there, then send /resume.",
-    cap: "Daily cap reached. This request will wait for tomorrow.",
+    cap: "Daily cap reached. Send the request again tomorrow.",
+    capCard: (n: number) => `I've sent today's ${String(n)} automatic invites, so this one is yours to send:`,
     paused: "The queue is paused, so this request is waiting.",
     error: (id: number) => `Something went wrong with request #${String(id)}.`,
   },
@@ -91,13 +92,19 @@ const T = {
       `Je n'ai pas encore trouvé ${name ?? "cette personne"}. Dans quelle entreprise ou école est-elle, ou où vous êtes-vous rencontrés ? Répondez ici et je cherche à nouveau. Un lien de profil LinkedIn marche aussi.`,
     checkpoint:
       "URGENT : LinkedIn a demandé une vérification ou un captcha. La file est en pause. Sur l'ordinateur, lancez `npm run setup` (cela ouvre LinkedIn dans la fenêtre du bot), résolvez la vérification là, puis envoyez /resume.",
-    cap: "Limite quotidienne atteinte. Cette demande attendra demain.",
+    cap: "Limite quotidienne atteinte. Renvoyez la demande demain.",
+    capCard: (n: number) => `J'ai envoyé les ${String(n)} invitations automatiques du jour, celle-ci est à envoyer vous-même :`,
     paused: "La file est en pause, la demande est donc en attente.",
     error: (id: number) => `Un problème est survenu avec la demande n°${String(id)}.`,
   },
 } as const;
 
 /** The first line of the request, without the "More details" a follow-up adds. */
+/** Said before an auto-mode invite's card when today's bot cap is used up. */
+export function capCardText(lang: Lang, cap: number): string {
+  return T[lang].capCard(cap);
+}
+
 const firstAsk = (job: Job): string => job.query.split("\n")[0] ?? job.query;
 
 /** Who the job is about: the chosen candidate's name and headline, else a guess from the request. */

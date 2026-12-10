@@ -361,11 +361,16 @@ The **LinkedIn gateway** is a port with two adapters today and room for a third 
 | **Browser** (exists) | Today's Playwright Act and C14 send, behind the same rails | Outside the User Agreement (ADR-0002's accepted risk) | 1 |
 | **API** (not built) | Only if LinkedIn ever grants the owner API access. Listed so the port's shape doesn't assume a browser | Official API | 1 |
 
-`LINKEDIN_MODE` picks the adapter per action kind (for example `connect=handoff,message=handoff,post=handoff`). The agent, the policy engine and the proposals table are identical in every mode, so switching is a config change, not a rewrite. The shipped default is `handoff` for every kind (decided 2026-12-09, ADR-0018).
+`LINKEDIN_MODE` is one switch. The agent, the policy engine and the proposals table are identical in every mode, so switching is a config change, not a rewrite.
+
+- **`auto` (default, decided by the owner 2026-12-09):** a composite adapter. Before each connect it asks the policy *as the bot*. Allowed: the browser adapter clicks, after its random delay. Over today's cap or paused after a checkpoint: the same invite becomes a handoff card. Anything else (unsure, already invited, a foreign link): refused. Messages and posts are always cards until C14 is built.
+- **`handoff`:** every action is a card and nothing drives the browser (no people search, no sync).
+
+Analogy: the cap is a speed limiter on the robot, not on you. The bot drives itself until the limiter cuts in, then hands you the wheel; it never takes the wheel back the same day.
 
 Why handoff is better than it sounds: the slow part of networking isn't the tap on *Send*; it's remembering who, finding them, and knowing what to say. The agent does all of that. The last tap is yours, which also keeps your account and your reputation in your hands.
 
-Reads follow the same logic: the default read sources are what you tell the bot, web search and the Connections.csv import. The LinkedIn people-search fallback (ADR-0012) and C12 sync are browser reads and follow `LINKEDIN_MODE`.
+Reads follow the same logic: the default read sources are what you tell the bot, web search and the Connections.csv import. The LinkedIn people-search fallback (ADR-0012) and C12 sync are browser reads: on in `auto` (within `SEARCH_CAP` and `SYNC_CAP`), off in `handoff`.
 
 ### 5.5 Layer 5: audit log
 Append-only `actions` table: every proposal state change, every external read, every policy denial, with turn id and timestamp. `/log` shows the last 10 in plain language; `/log Jane` filters by person. Like Muse's audit trail, it shows planned and done actions. Analogy: a ship's log. Written as it happens, never edited.
@@ -469,7 +474,7 @@ Order: A0 → A1 → A2 → A3 → A4 → A5 → A6 → A7 → A8 → A9 → A10
 
 ## 9. Open questions
 
-1. ~~Default LinkedIn mode~~ **Decided 2026-12-09: handoff for everything.** The browser adapter stays in the code, off by default (ADR-0018). A13 updates spec.md's "zero taps" goal to match.
+1. ~~Default LinkedIn mode~~ **Decided 2026-12-09: `auto`.** First "handoff for everything", then the owner chose automation under the daily cap with cards past it (ADR-0018). Bot-sent messages wait for C14 and a separate yes.
 2. Should agent turns use a stronger model than `sonnet` (ADR-0013) for planning and keep `sonnet` for drafts? Measure with the A10 evals before deciding.
 3. Telegram only, or does the agent need a second channel (the deferred iOS Shortcut) before A10?
 4. Retention: is 12 months right for people you never connected with?

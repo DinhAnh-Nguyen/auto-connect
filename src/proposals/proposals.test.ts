@@ -27,7 +27,7 @@ function setup(over: Partial<ProposalDeps> = {}) {
   const done: Proposal[] = [];
   const svc = createProposalService({
     proposals, people, store, sender, reminders,
-    mode: "handoff", threshold: 0.85, dailyCap: 5, timeZone: "America/Toronto", now,
+    threshold: 0.85, dailyCap: 5, timeZone: "America/Toronto", now,
     onDone: (p) => done.push(p),
     ...over,
   });
@@ -159,12 +159,14 @@ describe("proposal service", () => {
     expect(svc.propose(invite)).toMatchObject({ ok: false, rule: "already_invited" });
   });
 
-  it("the cap counts handoff invites the owner marked done", async () => {
+  it("invites the owner marked done count against the bot's cap, but never block a card", async () => {
     const { svc } = setup({ dailyCap: 1 });
     const r = svc.propose(invite);
     if (!r.ok) throw new Error("denied");
     await svc.handleTap(`pr:done:${String(r.proposal.id)}`);
-    expect(svc.propose({ ...invite, linkedinUrl: "linkedin.com/in/raj" })).toMatchObject({ ok: false, rule: "cap" });
+    const raj = { ...invite, linkedinUrl: "linkedin.com/in/raj" };
+    expect(svc.checkBot(raj)).toMatchObject({ ok: false, rule: "cap" });
+    expect(svc.propose(raj)).toMatchObject({ ok: true });
   });
 
   it("Done twice says already recorded; Skip records nothing", async () => {

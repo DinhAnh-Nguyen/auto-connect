@@ -4,7 +4,7 @@ import { z } from "zod";
 import { classify } from "../crm/classify.js";
 import { enqueueConnect } from "../jobs/enqueue.js";
 import type { Job, Store } from "../store/store.js";
-import { ackReply, draftReply, followUpReply, parseCandidates, renderNotice, renderReply } from "./replies.js";
+import { ackReply, capCardText, draftReply, followUpReply, parseCandidates, renderNotice, renderReply } from "./replies.js";
 import { computeWeeklySummary, renderSummary } from "./summary.js";
 import type { Channel, Inbound, InboundDocument, Lang, Reply, Sender, Tap } from "./types.js";
 
@@ -314,7 +314,9 @@ export function createChannel(opts: ChannelOptions): Channel {
     },
 
     async report(job: Job) {
-      const cards = job.status === "handoff" ? (opts.cardsForJob?.(job) ?? []) : [];
+      // A handoff job, or an auto-mode invite over the cap, comes with its card.
+      const cards = job.status === "handoff" || job.status === "cap_reached" ? (opts.cardsForJob?.(job) ?? []) : [];
+      if (cards.length && job.status === "cap_reached") await sender.send({ text: capCardText(job.lang, opts.dailyCap), urgent: false, buttons: [] });
       if (cards.length) for (const card of cards) await sender.send(card);
       else await sender.send(renderReply(job, job.lang));
       store.markPushed(job.id);

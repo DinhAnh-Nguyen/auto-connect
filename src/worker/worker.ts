@@ -194,17 +194,20 @@ export function createWorker(deps: WorkerDeps): Worker {
     const patch = { confidence: top.confidence, linkedinUrl: top.linkedinUrl };
     const met = store.findMet(top.linkedinUrl);
     if (met) return finish(id, met.status, patch);
-    if (store.capUsedToday() >= dailyCap) return finish(id, "cap_reached", patch);
+    // The raw browser adapter (tests, no policy) keeps the worker's own cap. Auto and handoff ask the policy,
+    // which counts the owner's card invites too and turns an over-cap invite into a card.
+    if (gateway.mode === "browser" && store.capUsedToday() >= dailyCap) return finish(id, "cap_reached", patch);
     // No note decided yet (null): ask the owner first. "" means they chose to send without one.
     if (note === null) return finish(id, "needs_note", found ? { ...patch, candidates: found } : patch);
 
     const target = { linkedinUrl: top.linkedinUrl, name: top.name, confidence: top.confidence, ownerPicked: found === undefined };
     const current = store.getJob(id);
     if (!current) return;
-    const outcome = await timed(id, gateway.mode === "browser" ? "act" : "handoff", () => gateway.connect(current, target, note));
-    if (outcome.kind === "handoff") return finish(id, "handoff", patch);
+    const outcome = await timed(id, gateway.mode === "handoff" ? "handoff" : "act", () => gateway.connect(current, target, note));
+    // Over the cap in auto mode: the job ends as cap_reached, and the channel shows the card with it.
+    if (outcome.kind === "handoff") return finish(id, outcome.reason === "cap" ? "cap_reached" : "handoff", patch);
     if (outcome.kind === "denied") {
-      console.error(`job ${String(id)} handoff denied: ${outcome.rule}`);
+      console.error(`job ${String(id)} policy denied: ${outcome.rule}`);
       return finish(id, DENIED_STATUS[outcome.rule] ?? "error", patch);
     }
     const acted = outcome.result;

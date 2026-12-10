@@ -6,7 +6,7 @@ import type { Lang, Reply, Sender } from "../channel/types.js";
 import type { Reminders } from "../crm/reminders.js";
 import { localDate } from "../crm/time.js";
 import { canonicalUrl } from "../crm/url.js";
-import { decide, type LinkedInMode, type PolicyFacts, type Rule } from "../policy/policy.js";
+import { decide, type Actor, type Decision, type PolicyFacts, type Rule } from "../policy/policy.js";
 import type { PeopleStore, Person } from "../store/people.js";
 import type { Store } from "../store/store.js";
 import { CARD_TEXT, renderCard } from "./cards.js";
@@ -18,7 +18,6 @@ export interface ProposalDeps {
   store: Store;
   sender: Sender;
   reminders?: Reminders;
-  mode: LinkedInMode;
   threshold: number;
   dailyCap: number;
   timeZone: string;
@@ -40,8 +39,13 @@ export interface ProposalService {
   /** Proposes and, when allowed, shows the card; when denied, says why. */
   proposeAndShow(input: ProposeInput): Promise<ProposeResult>;
   cards(p: Proposal): Reply[];
-  /** The facts the policy saw for this draft (exposed for tests and the agent's tools). */
-  facts(input: ProposeInput): PolicyFacts;
+  /** The facts the policy sees for this draft, for a card (owner) or a bot click (bot). */
+  facts(input: ProposeInput, actor?: Actor): PolicyFacts;
+  /**
+   * The same rules for a click the bot would do itself (auto mode). Records nothing: the caller acts, and the
+   * job's own row then counts against the cap.
+   */
+  checkBot(input: ProposeInput): Decision;
   /** A pr:* button. False when the data isn't ours. */
   handleTap(data: string): Promise<boolean>;
   /** The owner's reply after tapping Edit. False when no edit is waiting. */
@@ -63,16 +67,16 @@ export function createProposalService(deps: ProposalDeps): ProposalService {
     return input.linkedinUrl ? people.findByUrl(input.linkedinUrl) : undefined;
   };
 
-  const facts = (input: ProposeInput): PolicyFacts => {
+  const facts = (input: ProposeInput, actor: Actor = "owner"): PolicyFacts => {
     const person = personOf(input);
     const day = today();
     const notes = person ? people.notesFor(person.id).map((n) => n.body) : [];
     return {
-      mode: deps.mode,
+      actor,
       paused: store.isPaused(),
       threshold: deps.threshold,
       dailyCap: deps.dailyCap,
-      // The bot's own invites (browser mode) plus the ones the owner sent from a handoff card.
+      // The bot's own invites plus the ones the owner sent from a card.
       connectsToday: store.capUsedToday() + proposals.doneOn("connect", day),
       postsToday: proposals.doneOn("post", day),
       person: person ? { connectionState: person.connectionState, lastMessageAt: proposals.lastMessageAt(person.id) } : null,
@@ -81,9 +85,13 @@ export function createProposalService(deps: ProposalDeps): ProposalService {
     };
   };
 
+  const urlFor = (input: ProposeInput): string | null => input.linkedinUrl ?? personOf(input)?.linkedinUrl ?? null;
+
+  const checkBot = (input: ProposeInput): Decision => decide({ ...input, linkedinUrl: urlFor(input) }, facts(input, "bot"));
+
   const propose = (input: ProposeInput): ProposeResult => {
     const person = personOf(input);
-    const url = input.linkedinUrl ?? person?.linkedinUrl ?? null;
+    const url = urlFor(input);
     const decision = decide({ ...input, linkedinUrl: url }, facts(input));
     if (!decision.ok) return decision;
     const proposal = proposals.create({
@@ -132,6 +140,7 @@ export function createProposalService(deps: ProposalDeps): ProposalService {
 
   const service: ProposalService = {
     propose,
+    checkBot,
     async proposeAndShow(input) {
       const res = propose(input);
       if (!res.ok) {

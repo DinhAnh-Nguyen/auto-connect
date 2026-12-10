@@ -19,7 +19,7 @@ exports[`renderReply > snapshot already_connected fr 1`] = `
 exports[`renderReply > snapshot cap_reached en 1`] = `
 {
   "buttons": [],
-  "text": "Daily cap reached. This request will wait for tomorrow.",
+  "text": "Daily cap reached. Send the request again tomorrow.",
   "urgent": false,
 }
 `;
@@ -27,7 +27,7 @@ exports[`renderReply > snapshot cap_reached en 1`] = `
 exports[`renderReply > snapshot cap_reached fr 1`] = `
 {
   "buttons": [],
-  "text": "Limite quotidienne atteinte. Cette demande attendra demain.",
+  "text": "Limite quotidienne atteinte. Renvoyez la demande demain.",
   "urgent": false,
 }
 `;

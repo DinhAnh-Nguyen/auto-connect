@@ -20,8 +20,8 @@ import { createExtractTask, queueExtract } from "./crm/memory.js";
 import { openDatabase } from "./store/db.js";
 import { openPeopleStore } from "./store/people.js";
 import { openStore } from "./store/store.js";
-import { createWorker, humanDelay } from "./worker/worker.js";
-import { handoffGateway } from "./executor/gateway.js";
+import { createWorker, humanDelay, timed } from "./worker/worker.js";
+import { autoGateway, browserGateway, handoffGateway } from "./executor/gateway.js";
 import { renderCard } from "./proposals/cards.js";
 import { createProposalService } from "./proposals/service.js";
 import { openProposals } from "./proposals/store.js";
@@ -48,11 +48,14 @@ function main(): void {
   const reminders = openReminders(db);
   const proposals = openProposals(db);
   const abort = new AbortController();
-  // ADR-0018: in handoff mode (the default) nothing drives the browser: no Act, no people search, no sync.
+  // ADR-0018: in handoff mode nothing drives the browser: no Act, no people search, no sync.
+  // In auto mode (the default) the bot clicks Connect while under DAILY_CAP, then hands over cards.
   const handoff = cfg.linkedinMode === "handoff";
   const searchCap = handoff ? 0 : cfg.searchCap;
   const syncCap = handoff ? 0 : cfg.syncCap;
-  console.log(`LINKEDIN_MODE=${cfg.linkedinMode}${handoff ? ": you send everything yourself from a card" : ": the bot clicks in LinkedIn (ADR-0002 risk)"}`);
+  console.log(
+    `LINKEDIN_MODE=${cfg.linkedinMode}${handoff ? ": you send everything yourself from a card" : `: the bot sends up to ${String(cfg.dailyCap)} invites a day itself, then cards (ADR-0002 risk)`}`,
+  );
 
   // Telegram is optional: without its env vars the API and worker still run, with a silent channel.
   const useTelegram = Boolean(process.env.TELEGRAM_BOT_TOKEN) && Boolean(process.env.TELEGRAM_OWNER_CHAT_ID);
@@ -69,7 +72,6 @@ function main(): void {
     store,
     sender,
     reminders,
-    mode: cfg.linkedinMode,
     threshold: cfg.threshold,
     dailyCap: cfg.dailyCap,
     timeZone: cfg.timeZone,
@@ -128,15 +130,19 @@ function main(): void {
     confirmJob(store, jobId, linkedinUrl);
   };
 
+  const workerDelay = demo ? () => new Promise<void>((r) => setTimeout(r, 1500)) : humanDelay;
+  // The random wait before every bot click (ADR-0013); the browser adapter owns it.
+  const actDelay = (): Promise<void> => timed(0, "act_delay", workerDelay);
+
   const worker = createWorker({
     store,
     runner,
     reporter: { notify: (job) => channel.report(job), notice: (kind, job) => channel.notice(kind, job) },
-    delay: demo ? () => new Promise((r) => setTimeout(r, 1500)) : humanDelay,
+    delay: workerDelay,
     threshold: cfg.threshold,
     dailyCap: cfg.dailyCap,
     searchCap,
-    ...(handoff && { gateway: handoffGateway(proposalService) }),
+    gateway: handoff ? handoffGateway(proposalService) : autoGateway(proposalService, browserGateway(runner, actDelay)),
     tasks: {
       extract: createExtractTask({
         db,
@@ -147,7 +153,8 @@ function main(): void {
         timeZone: cfg.timeZone,
         onPromises: reminderHook(reminders, cfg.followupDays),
       }),
-      draft: createDraftTask({ ...followupDeps, runner, ...(handoff && { proposals: proposalService }) }),
+      // Messages are always cards until C14 (send it for me) is built, in both modes.
+      draft: createDraftTask({ ...followupDeps, runner, proposals: proposalService }),
       ...(agent && { agent: agent.task }),
       sync: createSyncTask({ store, people, reader, sender, syncCap, delay: demo ? () => Promise.resolve() : humanDelay, timeZone: cfg.timeZone }),
     },

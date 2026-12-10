@@ -14,14 +14,19 @@ import { migrate } from "../store/migrations.js";
 import { openPeopleStore } from "../store/people.js";
 import { openStore, type Job } from "../store/store.js";
 import { createWorker } from "../worker/worker.js";
-import { browserGateway, handoffGateway } from "./gateway.js";
+import { autoGateway, browserGateway, handoffGateway } from "./gateway.js";
+import type { ActOutcome, RunnerResult } from "../runner/types.js";
 
 const ADA = "https://www.linkedin.com/in/ada/";
-const strong = JSON.stringify({
-  candidates: [{ name: "Ada Lovelace", title: "Engineer", linkedinUrl: ADA, rubric: { nameMatch: "exact", companyMatch: "match", titleContextMatch: "match", uniqueResult: true } }],
-});
+const RUBRIC = { nameMatch: "exact", companyMatch: "match", titleContextMatch: "match", uniqueResult: true };
+const strong = JSON.stringify({ candidates: [{ name: "Ada Lovelace", title: "Engineer", linkedinUrl: ADA, rubric: RUBRIC }] });
+/** A confident match whose profile is the query's first word, so each job is a different person. */
+const strongFor = (query: string): string => {
+  const slug = (query.split(" ")[0] ?? "x").toLowerCase();
+  return slug === "ada" ? strong : JSON.stringify({ candidates: [{ name: query, title: "Engineer", linkedinUrl: `https://www.linkedin.com/in/${slug}/`, rubric: RUBRIC }] });
+};
 
-function setup(opts: { cap?: number } = {}) {
+function setup(opts: { cap?: number; mode?: "handoff" | "auto"; act?: RunnerResult<ActOutcome>[] } = {}) {
   const now = () => new Date("2026-12-09T15:00:00Z");
   const db = new DatabaseSync(":memory:");
   migrate(db);
@@ -33,7 +38,7 @@ function setup(opts: { cap?: number } = {}) {
   const sender: Sender = { send: (r) => { sent.push(r); return Promise.resolve(); } };
   const extracted: number[] = [];
   const service = createProposalService({
-    proposals, people, store, sender, reminders, mode: "handoff", threshold: 0.85, dailyCap: opts.cap ?? 5, timeZone: "America/Toronto", now,
+    proposals, people, store, sender, reminders, threshold: 0.85, dailyCap: opts.cap ?? 5, timeZone: "America/Toronto", now,
     onDone: (p) => { if (p.jobId !== null) extracted.push(p.jobId); },
   });
   const channel = createChannel({
@@ -43,16 +48,17 @@ function setup(opts: { cap?: number } = {}) {
   const log = { act: 0, delays: 0 };
   const runner: Runner = {
     ...crmRunnerStub,
-    resolve: () => Promise.resolve({ ok: true, value: strong }),
+    resolve: (i) => Promise.resolve({ ok: true, value: strongFor(i.query) }),
     searchLinkedIn: () => Promise.reject(new Error("no browser in handoff mode")),
     draftNote: () => Promise.resolve({ ok: true, value: "Hi" }),
-    act: () => { log.act++; return Promise.resolve({ ok: true, value: "connected" }); },
+    act: () => { log.act++; return Promise.resolve(opts.act?.shift() ?? { ok: true, value: "pending" }); },
   };
+  const delay = (): Promise<void> => { log.delays++; return Promise.resolve(); };
   const worker = createWorker({
     store, runner, threshold: 0.85, dailyCap: opts.cap ?? 5, searchCap: 0, now,
-    delay: () => { log.delays++; return Promise.resolve(); },
+    delay,
     reporter: { notify: (job) => channel.report(job) },
-    gateway: handoffGateway(service),
+    gateway: opts.mode === "auto" ? autoGateway(service, browserGateway(runner, delay)) : handoffGateway(service),
   });
   return { db, store, people, proposals, reminders, service, channel, worker, sent, log, extracted };
 }
@@ -93,15 +99,97 @@ describe("handoff gateway in the worker", () => {
     expect(proposals.latestForJob(job.id)).toMatchObject({ ownerPicked: true });
   });
 
-  it("the cap counts invites sent from cards", async () => {
-    const { store, worker, proposals, service } = setup({ cap: 1 });
+  it("the cap is the bot's speed limit: cards keep coming after it", async () => {
+    const { store, worker, proposals, service, log } = setup({ cap: 1 });
     const a = store.enqueue({ query: "Ada", note: "" });
     await worker.runUntilIdle();
     await service.handleTap(`pr:done:${String(proposals.latestForJob(a.id)?.id)}`);
-    const handoff = handoffGateway(service);
-    const out = await handoff.connect(store.enqueue({ query: "Bo", note: "" }), { linkedinUrl: "https://www.linkedin.com/in/bo/", name: "Bo", confidence: 1, ownerPicked: false }, "");
-    expect(out).toMatchObject({ kind: "denied", rule: "cap" });
+    const b = store.enqueue({ query: "Bo Chen", note: "" });
+    await worker.runUntilIdle();
+    expect(store.getJob(b.id)?.status).toBe("handoff");
+    expect(log.act).toBe(0);
   });
+});
+
+describe("auto gateway: the bot sends while under the cap, then hands over", () => {
+  it("under the cap the bot clicks, after the random delay, and no card is shown", async () => {
+    const { store, worker, sent, log, proposals } = setup({ mode: "auto" });
+    const job = store.enqueue({ query: "Ada Lovelace at Acme", note: "" });
+    await worker.runUntilIdle();
+    expect(log).toEqual({ act: 1, delays: 1 });
+    expect(store.getJob(job.id)?.status).toBe("pending");
+    expect(proposals.latestForJob(job.id)).toBeUndefined();
+    expect(store.capUsedToday()).toBe(1);
+    expect(sent).toHaveLength(1);
+  });
+
+  it("stops clicking exactly at the cap; every invite after it is a card", async () => {
+    const { store, worker, sent, log, proposals } = setup({ mode: "auto", cap: 2 });
+    const jobs = ["Ada", "Bo", "Cy", "Di"].map((q) => store.enqueue({ query: q, note: "" }));
+    await worker.runUntilIdle();
+    expect(log.act).toBe(2);
+    expect(jobs.map((j) => store.getJob(j.id)?.status)).toEqual(["pending", "pending", "cap_reached", "cap_reached"]);
+    expect(proposals.latestForJob(jobs[2]?.id ?? 0)).toMatchObject({ kind: "connect", status: "shown" });
+    const capped = sent.slice(2).map((r) => r.text);
+    expect(capped[0]).toBe("I've sent today's 2 automatic invites, so this one is yours to send:");
+    expect(capped[1]).toMatch(/^Invite Cy on LinkedIn/);
+  });
+
+  it("invites the owner sent from cards use up the bot's budget too", async () => {
+    const { store, worker, service, proposals, log } = setup({ mode: "auto", cap: 1 });
+    const res = service.propose({ kind: "connect", text: "", purpose: "personal", linkedinUrl: "https://www.linkedin.com/in/zed/", personName: "Zed", ownerPicked: true, lang: "en" });
+    if (!res.ok) throw new Error(res.reason);
+    await service.handleTap(`pr:done:${String(res.proposal.id)}`);
+    const job = store.enqueue({ query: "Ada", note: "" });
+    await worker.runUntilIdle();
+    expect(log.act).toBe(0);
+    expect(store.getJob(job.id)?.status).toBe("cap_reached");
+    expect(proposals.latestForJob(job.id)?.status).toBe("shown");
+  });
+
+  it("a cap of 0 means the bot never clicks", async () => {
+    const { store, worker, log } = setup({ mode: "auto", cap: 0 });
+    store.enqueue({ query: "Ada", note: "" });
+    await worker.runUntilIdle();
+    expect(log).toEqual({ act: 0, delays: 0 });
+  });
+
+  it("a checkpoint pauses the queue: no more clicks until /resume", async () => {
+    const { store, worker, log } = setup({ mode: "auto", act: [{ ok: true, value: "checkpoint" }] });
+    const a = store.enqueue({ query: "Ada", note: "" });
+    const b = store.enqueue({ query: "Bo", note: "" });
+    await worker.runUntilIdle();
+    expect(store.getJob(a.id)?.status).toBe("checkpoint");
+    expect(store.isPaused()).toBe(true);
+    expect(store.getJob(b.id)?.status).toBe("queued");
+    expect(log.act).toBe(1);
+  });
+
+  it("while paused, a direct call still can't click: it becomes a card", async () => {
+    const { store, service, log } = setup({ mode: "auto" });
+    store.pause("linkedin checkpoint");
+    const clicks: string[] = [];
+    const gw = autoGateway(service, { mode: "browser", connect: () => { clicks.push("click"); return Promise.resolve({ kind: "acted", result: { ok: true, value: "pending" } }); } });
+    const out = await gw.connect(store.enqueue({ query: "Ada", note: "" }), { linkedinUrl: ADA, name: "Ada", confidence: 1, ownerPicked: false }, "");
+    expect(out).toMatchObject({ kind: "handoff", reason: "paused" });
+    expect(clicks).toEqual([]);
+    expect(log.act).toBe(0);
+  });
+
+  it("the bot's other rules hold too: no click when unsure or already invited", async () => {
+    const { store, service, people } = setup({ mode: "auto" });
+    const clicks: string[] = [];
+    const gw = autoGateway(service, { mode: "browser", connect: () => { clicks.push("click"); return Promise.resolve({ kind: "acted", result: { ok: true, value: "pending" } }); } });
+    const job = store.enqueue({ query: "Ada", note: "" });
+    const unsure = await gw.connect(job, { linkedinUrl: ADA, name: "Ada", confidence: 0.5, ownerPicked: false }, "");
+    expect(unsure).toMatchObject({ kind: "denied", rule: "low_confidence" });
+    const p = people.upsertPerson({ linkedinUrl: ADA, name: "Ada", source: "bot" });
+    people.applySignal(p.id, "invite_sent", "2026-12-09T15:00:00Z");
+    const again = await gw.connect(job, { linkedinUrl: ADA, name: "Ada", confidence: 1, ownerPicked: true }, "");
+    expect(again).toMatchObject({ kind: "denied", rule: "already_invited" });
+    expect(clicks).toEqual([]);
+  });
+
 });
 
 describe("browser gateway", () => {
@@ -157,10 +245,17 @@ describe("follow-up drafts in handoff mode", () => {
 });
 
 describe("config", () => {
-  it("defaults to handoff; browser is an explicit opt-in", () => {
+  it("defaults to auto with a cap of 5; handoff is the opt-out", () => {
     const base = { AUTH_TOKEN: "x".repeat(16) };
-    expect(loadConfig(base).linkedinMode).toBe("handoff");
-    expect(loadConfig({ ...base, LINKEDIN_MODE: "browser" }).linkedinMode).toBe("browser");
-    expect(() => loadConfig({ ...base, LINKEDIN_MODE: "auto" })).toThrow(/LINKEDIN_MODE/);
+    expect(loadConfig(base)).toMatchObject({ linkedinMode: "auto", dailyCap: 5 });
+    expect(loadConfig({ ...base, LINKEDIN_MODE: "handoff" }).linkedinMode).toBe("handoff");
+    expect(() => loadConfig({ ...base, LINKEDIN_MODE: "browser" })).toThrow(/LINKEDIN_MODE/);
+  });
+
+  it("refuses to start with a cap above the hard ceiling", () => {
+    const base = { AUTH_TOKEN: "x".repeat(16) };
+    expect(loadConfig({ ...base, DAILY_CAP: "20" }).dailyCap).toBe(20);
+    expect(() => loadConfig({ ...base, DAILY_CAP: "21" })).toThrow(/DAILY_CAP/);
+    expect(() => loadConfig({ ...base, SEARCH_CAP: "31" })).toThrow(/SEARCH_CAP/);
   });
 });

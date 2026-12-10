@@ -15,7 +15,13 @@ import type { ConnectionState } from "../crm/state.js";
 export type ProposalKind = "connect" | "message" | "post";
 /** What a draft is for. `commercial` means it asks the reader to buy, hire or try something (CASL). */
 export type Purpose = "personal" | "professional_followup" | "commercial";
-export type LinkedInMode = "handoff" | "browser";
+/**
+ * Who touches LinkedIn by default. `auto` (the default): the bot sends invites itself while today's cap has
+ * room, then hands the rest to the owner as cards. `handoff`: the bot never touches LinkedIn.
+ */
+export type LinkedInMode = "handoff" | "auto";
+/** Who does the click this decision is about: the owner from a card, or the bot's browser. */
+export type Actor = "owner" | "bot";
 
 export interface ProposalDraft {
   kind: ProposalKind;
@@ -31,11 +37,14 @@ export interface ProposalDraft {
 }
 
 export interface PolicyFacts {
-  mode: LinkedInMode;
+  actor: Actor;
   paused: boolean;
   threshold: number;
   dailyCap: number;
-  /** Invites sent today, by the bot (browser) or by the owner after a handoff card. */
+  /**
+   * Invites sent today, by the bot or by the owner from a card. Both count, so the bot never pushes the
+   * day's total past the cap. The cap itself only stops the bot: it is the robot's speed limit, not the owner's.
+   */
   connectsToday: number;
   postsToday: number;
   /** The CRM row for the target, when there is one. */
@@ -79,8 +88,8 @@ export function linksIn(text: string): string[] {
 
 /** Allow or deny one proposal. Rules run cheapest and most general first; the first failure wins. */
 export function decide(d: ProposalDraft, f: PolicyFacts): Decision {
-  // A checkpoint pause only blocks the browser: in handoff mode the owner is the one touching LinkedIn.
-  if (f.paused && f.mode === "browser") return deny("paused", "The queue is paused after a LinkedIn checkpoint. Run /resume first.");
+  // A checkpoint pause only stops the bot: on a card the owner is the one touching LinkedIn.
+  if (f.paused && f.actor === "bot") return deny("paused", "The queue is paused after a LinkedIn checkpoint. Run /resume first.");
   if (d.purpose === "commercial") {
     return deny(
       "commercial",
@@ -103,14 +112,14 @@ export function decide(d: ProposalDraft, f: PolicyFacts): Decision {
       if (!d.ownerPicked && (d.confidence ?? 0) < f.threshold) {
         return deny("low_confidence", "Not sure this is the right person. Ask the owner to confirm, or for a detail like their company.");
       }
-      if (f.connectsToday >= f.dailyCap) return deny("cap", `Today's invite cap (${String(f.dailyCap)}) is used up. Try again tomorrow.`);
+      if (f.actor === "bot" && f.connectsToday >= f.dailyCap) return deny("cap", `Today's automatic invite cap (${String(f.dailyCap)}) is used up.`);
       return { ok: true };
     }
     case "message": {
-      // The bot only learns an invite was accepted from an import or the (off by default) sync, so in handoff
-      // mode an invited person may well be connected: the owner will see in LinkedIn. The browser must be sure.
+      // The bot only learns an invite was accepted from an import or the (off by default) sync, so an invited
+      // person may well be connected: the owner will see in LinkedIn. The bot itself must be sure.
       const state = f.person?.connectionState ?? "none";
-      const reachable = f.mode === "browser" ? state === "connected" : state === "connected" || state === "invited" || state === "stale";
+      const reachable = f.actor === "bot" ? state === "connected" : state === "connected" || state === "invited" || state === "stale";
       if (!f.person || !reachable) return deny("not_connected", "There's no connection or invite with them yet. Invite them first.");
       const last = f.person.lastMessageAt ? Date.parse(f.person.lastMessageAt) : NaN;
       if (!Number.isNaN(last) && f.now.getTime() - last < MESSAGE_GAP_DAYS * DAY_MS) {

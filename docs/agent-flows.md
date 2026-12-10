@@ -33,15 +33,16 @@ stateDiagram-v2
 ## 1. Quick connect: "connect me with Jane Doe, PM at Shopify" (Today → changed in A4)
 
 1. Bot replies at once: "On it! Looking for Jane Doe…" (ADR-0014).
-2. Web search + LinkedIn people-search fallback in browser mode only; confidence from the rubric.
-3. **Confident:** asks for a note (or *Send without note*), then shows the handoff card. *(Today it clicked Connect itself; from A4 you send it.)*
+2. Web search + LinkedIn people-search fallback (auto mode, within `SEARCH_CAP`); confidence from the rubric.
+3. **Confident:** asks for a note (or *Send without note*). Then, in auto mode (default), **the bot sends the invite itself** after a random 5-15 s wait, while fewer than `DAILY_CAP` invites went out today. Past the cap, or in handoff mode, you get the card instead.
 
 | When | You see |
 |---|---|
 | Nobody confident found | "Which company, school or event?" Your answer retries the search |
 | 2–3 possible people | One button per candidate; pick one, then the card |
 | Already in your CRM as connected | "You're already connected with Jane (since Mar 4)." No card |
-| Today's invite cap reached (counts invites you marked Done) | "Daily cap reached." Ask again tomorrow |
+| Today's cap used up (the bot's invites plus the ones you marked Done) | "I've sent today's 5 automatic invites, so this one is yours to send:" and the card |
+| LinkedIn checkpoint or captcha during a click | The queue pauses, you get the checkpoint notice; nothing else is clicked until `/resume` |
 | Claude busy or rate-limited | "Taking longer than usual, I'll retry in 15 min." |
 | Claude logged out | Pause notice with how to fix it |
 
@@ -123,4 +124,4 @@ Card with the post text, *Copy text* and *Open LinkedIn* (post composer). You po
 | **A11** | **Your profile** and **forgetting** | "I'm looking for a backend internship" (shapes drafts) · `/forget Jane` removes everything about her · monthly "12 people you never connected with, delete?" |
 | **A13** | `/help` lists all of the above, in English and French | — |
 
-Not planned: the bot sending anything on LinkedIn by itself (browser mode stays off unless you turn it on), messages to anyone but you on Telegram, withdrawing invites.
+Not planned yet: the bot sending messages or posts by itself (messages need C14 and your yes), messages to anyone but you on Telegram, withdrawing invites. Invites the agent proposes in a conversation stay cards; only quick connects are sent automatically.
