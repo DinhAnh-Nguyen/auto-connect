@@ -2,13 +2,19 @@
 
 > **New here? Open Claude Code and say: "Set up auto-connect for me."** Claude does the setup and asks you only for the few things a person must do. By hand instead? Follow the [step-by-step guide](docs/handoff.md).
 
-Tell a Telegram bot who you just met, and it sends them a LinkedIn connection request for you.
+Tell a Telegram bot who you just met. It does one of three things:
+
+1. **Not connected yet:** it sends them a LinkedIn invitation, with a note if you want one.
+2. **Already connected:** it tells you so and offers a **follow-up message** (drafted, you tap Send) or a **profile summary**.
+3. Each person is a **session**: tap **End session** when you're done, or it ends by itself after 5 minutes of no activity, with a notice.
 
 > **You:** connect me with Jane Doe, she's a SAIT student, we met at the hackathon
-> **Bot:** On it! Looking for Jane Doe now. I'll be back in about a minute.
-> **Bot:** Found Jane Doe (Software Development student at SAIT): linkedin.com/in/… Want to add a note? *[Send without note]*
+> **Bot:** On it! Looking for Jane Doe now. I'll be back in about a minute. *[End session]*
+> **Bot:** Found Jane Doe (Software Development student at SAIT): linkedin.com/in/… Want to add a note? *[Draft one for me] [Send without note] [End session]*
 > **You:** Great meeting you at the hackathon!
-> **Bot:** Done! Invitation sent to Jane Doe.
+> **Bot:** Done! Invitation sent to Jane Doe. *[End session]*
+
+The full design is in [docs/simple-flows.md](docs/simple-flows.md).
 
 It's a personal project. One server serves one person, and it runs on a Claude Pro subscription: no API key and no per-request cost.
 
@@ -42,7 +48,8 @@ Telegram ──▶ channel ──▶ SQLite job queue ──▶ worker (one job 
 
 Automating LinkedIn breaks its terms of service, so the app is built to stay low-volume and to stop at the first sign of trouble:
 
-- a daily connection cap (`DAILY_CAP`, default 5) and a separate daily search cap (`SEARCH_CAP`, default 15)
+- daily caps on what the bot does itself: invites (`DAILY_CAP`, default 5, max 20), follow-up messages (`MESSAGE_CAP`, default 5, max 20) and LinkedIn pages read (`SEARCH_CAP`, default 15, max 30). Past a cap, the bot hands you the invite or message to send yourself
+- a follow-up message is only sent after you tap Send on its exact text, and a failed send is never retried
 - a random delay before every browser action
 - any login wall, captcha or security check stops the job and pauses the whole queue until the owner resumes it
 - a log of people already met, so nobody is contacted twice

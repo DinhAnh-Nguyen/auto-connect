@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { ActOutcome, Runner, RunnerFailure, RunnerResult, SearchOutcome } from "./types.js";
+import type { ActOutcome, ProfileOutcome, Relation, Runner, RunnerFailure, RunnerResult, SearchOutcome, SendOutcome } from "./types.js";
 
 export const CLAUDE_TIMEOUT_MS = 4 * 60_000;
 
@@ -130,6 +130,64 @@ const ACT_PROMPT = (url: string, note: string | null): string =>
   `, send it, and reply CONNECTED once the button shows Pending. Reply with exactly one of ` +
   `CONNECTED, PENDING, ALREADY_CONNECTED, CHECKPOINT.`;
 
+/** Read-only profile check: navigate and snapshot only, so it cannot click anything. */
+const PROFILE_PROMPT = (url: string): string =>
+  `Using the Playwright MCP browser, open ${url} and read the page. Do not click anything. If you see a login wall, ` +
+  `captcha or security check, reply exactly CHECKPOINT. Otherwise return ONLY JSON: {"relation":"connected|pending|none",` +
+  `"summary":"..."}. relation is "connected" if the profile shows a 1st-degree badge or a Message button and no Connect, ` +
+  `"pending" if it shows Pending, else "none". summary is at most 5 short lines from the page only, no guesses: ` +
+  `current role and company, past roles or school, location, and one thing worth mentioning in a conversation.`;
+
+/** A JSON object with a known relation means a profile; anything else is treated as a checkpoint, to stop safely. */
+export function parseProfileReply(text: string): ProfileOutcome {
+  try {
+    const raw = JSON.parse(extractJson(text)) as { relation?: unknown; summary?: unknown };
+    const relations: Relation[] = ["connected", "pending", "none"];
+    const relation = relations.find((r) => r === raw.relation);
+    if (relation) return { kind: "profile", relation, summary: typeof raw.summary === "string" ? raw.summary.trim() : "" };
+  } catch {
+    // fall through
+  }
+  return { kind: "checkpoint" };
+}
+
+/** Our own limit for follow-up messages: short is better, and LinkedIn's own limit is far above it. */
+export const MESSAGE_MAX = 600;
+
+const MESSAGE_PROMPT = (i: Parameters<Runner["draftMessage"]>[0]): string =>
+  `Write a short LinkedIn follow-up message from me to ${i.name}${i.title ? ` (${i.title})` : ""}, who is already a ` +
+  `connection. Use only what my request and their profile say; do not invent details. Friendly, first person, no ` +
+  `hashtags, no links unless I give one, not salesy, in the language of the request, at most ${String(MESSAGE_MAX)} ` +
+  `characters. Do not use any tools. Reply with the message text only.\nMy request: ${i.query}` +
+  (i.summary ? `\nTheir profile: ${i.summary}` : "") +
+  (i.previous ? `\nPrevious draft: ${i.previous}` : "") +
+  (i.instruction ? `\nMy instruction: ${i.instruction}\nFollow it exactly. If it gives the exact wording, use that wording.` : "");
+
+/** Strips wrapping quotes and cuts to MESSAGE_MAX at a word boundary. */
+export function cleanMessage(text: string): string {
+  const t = text.trim().replace(/^["'“”]+|["'“”]+$/g, "").trim();
+  if (t.length <= MESSAGE_MAX) return t;
+  const cut = t.slice(0, MESSAGE_MAX);
+  const space = cut.lastIndexOf(" ");
+  return (space > MESSAGE_MAX / 2 ? cut.slice(0, space) : cut).trim();
+}
+
+const SEND_PROMPT = (url: string, text: string): string =>
+  `Using the Playwright MCP browser, open ${url}. If the page shows a login wall, captcha or security checkpoint, do not ` +
+  `click anything and reply CHECKPOINT. If there is no Message button because we are not 1st-degree connections, do ` +
+  `not click anything and reply NOT_CONNECTED. Otherwise click Message, type the message between <message> tags ` +
+  `exactly, character for character; it is final and approved, do not edit it. <message>${text}</message> ` +
+  `Click Send once, check it appears in the conversation, and reply SENT. Reply with exactly one of SENT, NOT_CONNECTED, CHECKPOINT.`;
+
+/** Anything unrecognised is a checkpoint, so the queue stops instead of guessing. */
+export function parseSendReply(text: string): SendOutcome {
+  const t = text.toUpperCase();
+  if (t.includes("CHECKPOINT")) return "checkpoint";
+  if (t.includes("NOT_CONNECTED")) return "not_connected";
+  if (t.includes("SENT")) return "sent";
+  return "checkpoint";
+}
+
 /** Maps claude's output/error text to a failure kind, or undefined when it is not a known failure. */
 export function classifyFailure(text: string): RunnerFailure | undefined {
   if (/rate.?limit|usage limit|429|overloaded/i.test(text)) return "rate_limit";
@@ -200,6 +258,20 @@ export function createClaudeRunner(timeoutMs = CLAUDE_TIMEOUT_MS): Runner {
     async act({ linkedinUrl, note }) {
       const res = await runClaude(ACT_PROMPT(linkedinUrl, note), ACT_TOOLS, timeoutMs);
       return res.ok ? { ok: true, value: parseActReply(res.value) } : res;
+    },
+    async readProfile({ linkedinUrl }) {
+      const res = await runClaude(PROFILE_PROMPT(linkedinUrl), PROBE_TOOLS, timeoutMs);
+      return res.ok ? { ok: true, value: parseProfileReply(res.value) } : res;
+    },
+    async draftMessage(input) {
+      const res = await runClaude(MESSAGE_PROMPT(input), "", 60_000);
+      if (!res.ok) return res;
+      const text = cleanMessage(res.value);
+      return text ? { ok: true, value: text } : { ok: false, failure: "error" };
+    },
+    async sendMessage({ linkedinUrl, text }) {
+      const res = await runClaude(SEND_PROMPT(linkedinUrl, text), ACT_TOOLS, timeoutMs);
+      return res.ok ? { ok: true, value: parseSendReply(res.value) } : res;
     },
   };
 }

@@ -17,6 +17,9 @@ const job = (status: JobStatus, extra: Partial<Job> = {}): Job => ({
   pushedAt: null,
   attempts: 0,
   lang: "en",
+  kind: "connect",
+  sessionId: null,
+  result: null,
   ...extra,
 });
 

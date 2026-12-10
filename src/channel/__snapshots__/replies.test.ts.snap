@@ -2,32 +2,64 @@
 
 exports[`renderReply > snapshot already_connected en 1`] = `
 {
-  "buttons": [],
-  "text": "Already connected: https://www.linkedin.com/in/jane",
+  "buttons": [
+    {
+      "data": "fu:7",
+      "label": "Follow-up message",
+    },
+    {
+      "data": "sum:7",
+      "label": "Summarize profile",
+    },
+  ],
+  "text": "You're already connected with Jane Doe: https://www.linkedin.com/in/jane
+What next?",
   "urgent": false,
 }
 `;
 
 exports[`renderReply > snapshot already_connected fr 1`] = `
 {
-  "buttons": [],
-  "text": "Déjà connecté : https://www.linkedin.com/in/jane",
+  "buttons": [
+    {
+      "data": "fu:7",
+      "label": "Message de suivi",
+    },
+    {
+      "data": "sum:7",
+      "label": "Résumer le profil",
+    },
+  ],
+  "text": "Vous êtes déjà connecté avec Jane Doe : https://www.linkedin.com/in/jane
+Et ensuite ?",
   "urgent": false,
 }
 `;
 
 exports[`renderReply > snapshot cap_reached en 1`] = `
 {
-  "buttons": [],
-  "text": "Daily cap reached. This request will wait for tomorrow.",
+  "buttons": [
+    {
+      "data": "",
+      "label": "Open profile",
+      "url": "https://www.linkedin.com/in/jane",
+    },
+  ],
+  "text": "I've sent today's automatic invites, so this one is yours to send. Invite Jane Doe: https://www.linkedin.com/in/jane",
   "urgent": false,
 }
 `;
 
 exports[`renderReply > snapshot cap_reached fr 1`] = `
 {
-  "buttons": [],
-  "text": "Limite quotidienne atteinte. Cette demande attendra demain.",
+  "buttons": [
+    {
+      "data": "",
+      "label": "Ouvrir le profil",
+      "url": "https://www.linkedin.com/in/jane",
+    },
+  ],
+  "text": "J'ai envoyé les invitations automatiques du jour, celle-ci est à envoyer vous-même. Invitez Jane Doe : https://www.linkedin.com/in/jane",
   "urgent": false,
 }
 `;
